@@ -178,9 +178,12 @@ class CachedBuilder(Builder):
                 self.local_digests[local] = digest(('binary-v1', binary_signature, container))
             else:
                 self.local_digests[local] = digest((mjson.get('faces', []), mjson.get('edges', []), container))
-        key = (src, self.local_digests[local], self.mesh_context)
+        recovery_key = getattr(self.cache, 'surface_recovery_key', None) or ''
+        mesh_revision = ("source-face-triangulation-v4" if "whole-opening-faces-1" in recovery_key
+                         else "source-face-triangulation-v3")
+        key = (src, self.local_digests[local], self.mesh_context, mesh_revision)
         cached = self.cache.meshes.get(key) or self.cache.persisted_meshes.get(digest(key))
-        if cached and alive(cached[0]):
+        if cached and alive(cached[0]) and cached[0].get('bridge_mesh_key') == digest(key):
             me, materials = cached
             for attrs in materials:
                 self.material(attrs)
@@ -225,6 +228,30 @@ class CachedBuilder(Builder):
             return super().group(g, *args, **kwargs)
         finally:
             self.mesh_context = previous
+
+    def place(self, key, name, data, coll, parent=None, matrix=None, name_key=None):
+        recovery_key = getattr(self.cache, 'surface_recovery_key', None)
+        previous = self.old.get(key) or self.old_by_name.get(name_key)
+        if recovery_key and data is not None and previous is not None and previous.type == 'MESH':
+            saved = previous.data
+            if (saved.get('bridge_recovery_surface') == recovery_key
+                    and saved.get('bridge_recovery_base_mesh') == data.get('bridge_mesh_key')
+                    and saved.get('bridge_recovery_base_mesh')
+                    and (getattr(self.cache, 'keep_confirmed_recovery', False)
+                         or not saved.get('bridge_recovery_daily_carry'))):
+                data = saved
+                if getattr(self.cache, 'keep_confirmed_recovery', False):
+                    self.stats['confirmed_material_meshes_reused'] = (
+                        self.stats.get('confirmed_material_meshes_reused', 0) + 1)
+            elif (getattr(self.cache, 'keep_confirmed_recovery', False)
+                  and saved.get('bridge_recovery_surface') == recovery_key):
+                from recovery_faces import carry_confirmed_slots
+                retained = carry_confirmed_slots(previous, data, recovery_key)
+                if retained != data:
+                    self.stats['rebuilt_meshes_with_confirmed_materials'] = (
+                        self.stats.get('rebuilt_meshes_with_confirmed_materials', 0) + 1)
+                data = retained
+        return super().place(key, name, data, coll, parent, matrix, name_key)
 
     def recentre(self, me, turn=False):
         # A reused classic group's mesh is already recentered. Restore its

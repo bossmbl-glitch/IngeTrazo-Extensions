@@ -178,3 +178,23 @@ class PanelTests(unittest.TestCase):
         self.assertTrue(panel.schedule.manual)
         panel.app.viewport.active_tool._grip=None
         panel.tick();panel.publish.assert_called_once()
+
+
+class RecoveryProgressTests(unittest.TestCase):
+    def test_material_progress_cannot_acknowledge_a_revision(self):
+        model = StatusModel()
+        model.begin(1, 0)
+        processing = {'phase': 'importing', 'processing_revision': 1,
+                      'recovery_stage': 'materials', 'recovery_triangles_checked': 100,
+                      'recovery_triangles_total': 100}
+        view = model.view(1, state=processing, session_revision=1, running=True, alive=True)
+        self.assertEqual(view['step'], 2)
+        self.assertEqual(view['progress'], (100, 100))
+        self.assertFalse(view['receipt'])
+        stale = {**processing, 'processing_revision': 2}
+        view = model.view(2, state=stale, session_revision=1, running=True, alive=True)
+        self.assertIsNone(view['progress'])
+        confirmed = {'phase': 'sent', 'acknowledged_revision': 1, 'official_return_code': 0}
+        view = model.view(3, state=confirmed, session_revision=1, running=True, alive=True)
+        self.assertEqual(view['step'], 4)
+        self.assertTrue(view['receipt'])

@@ -2,6 +2,7 @@
 """Validate/apply an absolute placement patch to a confirmed full baseline."""
 import hashlib,json,math,zipfile
 from pathlib import Path
+from shutil import copyfileobj
 
 META='_bridge_layer_scope'
 class DeltaRejected(ValueError):pass
@@ -17,17 +18,31 @@ class PatchCache:
 
     def __init__(self):self.sha256=None;self.document=None;self.members=None
 
-    def load(self,path,digest):
+    def load(self,path,digest,*,stream_large=False):
         if self.sha256==digest and self.document is not None:return self.document,self.members
         self.sha256=None;self.document=None;self.members=None
         with zipfile.ZipFile(path) as source:
             document=json.loads(source.read('document.json'))
+            fits = sum(i.file_size for i in source.infolist()) <= self.limit
+            if stream_large and not fits:
+                return document, None
             members=[(i.filename,source.read(i.filename)) for i in source.infolist() if i.filename!='document.json']
-            if sum(i.file_size for i in source.infolist())<=self.limit:
+            if fits:
                 self.sha256=digest;self.document=document;self.members=members
         return document,members
 
-    def prime(self,path,digest):self.load(path,digest)
+    def prime(self,path,digest):
+        with zipfile.ZipFile(path) as source:
+            fits = sum(entry.file_size for entry in source.infolist()) <= self.limit
+        if fits:
+            self.load(path,digest)
+        else:
+            self.sha256=None;self.document=None;self.members=None
+
+
+def archive_hash(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def same(a,b):return isinstance(a,(list,tuple)) and isinstance(b,(list,tuple)) and len(a)==len(b)==16 and all(abs(float(x)-float(y))<2e-6 for x,y in zip(a,b))
@@ -41,10 +56,10 @@ def prepare_patch(baseline,payload,ack,output,cache=None):
     baseline=Path(baseline);output=Path(output)
     if not isinstance(payload,dict):raise DeltaRejected('快速資料格式不正確')
     if payload.get('protocol')!=1 or payload.get('base_revision')!=ack or ack<1:raise DeltaRejected('快速更新基準版本不一致')
-    digest=hashlib.sha256(baseline.read_bytes()).hexdigest()
+    digest=archive_hash(baseline)
     if digest!=payload.get('base_model_sha256'):raise DeltaRejected('快速更新基準雜湊不一致')
     cache=cache if cache is not None else PatchCache()
-    document,members=cache.load(baseline,digest)
+    document,members=cache.load(baseline,digest,stream_large=True)
     try:
         meta=document.get(META,{})
         if meta.get('policy',{})!=payload.get('layer_policy',{}):raise DeltaRejected('圖層模式已變更，需完整同步')
@@ -75,10 +90,19 @@ def prepare_patch(baseline,payload,ack,output,cache=None):
         for k,before,after in updates:nodes[k]['xform']=list(after)
         with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_STORED) as target:
             target.writestr('document.json',json.dumps(document,ensure_ascii=False,separators=(',',':')))
-            for name,data in members:target.writestr(name,data)
+            if members is None:
+                with zipfile.ZipFile(baseline) as source:
+                    for entry in source.infolist():
+                        if entry.filename == 'document.json':
+                            continue
+                        with source.open(entry) as reader, target.open(entry.filename, 'w',
+                                force_zip64=entry.file_size >= zipfile.ZIP64_LIMIT) as writer:
+                            copyfileobj(reader, writer, length=1024*1024)
+            else:
+                for name,data in members:target.writestr(name,data)
         # A later failed send still uses the prior disk baseline: its different
         # digest causes a reload, rather than trusting this unconfirmed patch.
-        if cache.document is document:cache.sha256=hashlib.sha256(output.read_bytes()).hexdigest()
+        if cache.document is document:cache.sha256=archive_hash(output)
     except Exception:
         cache.sha256=None;cache.document=None;cache.members=None
         raise

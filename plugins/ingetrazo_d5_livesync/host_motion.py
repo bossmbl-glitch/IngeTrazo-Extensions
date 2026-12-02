@@ -199,7 +199,7 @@ class MotionCertificate:
             if getattr(self.scene,name,None) is self.scene_wrappers.get(name):setattr(self.scene,name,original)
         self.scene_originals.clear();self.scene_wrappers.clear()
 
-    def capture(self,with_dependencies=False,allow_edit=False):
+    def capture(self,with_dependencies=False,allow_edit=False,allow_lights=False):
         if not self.supported or self.scene is not self.app.scene:raise ValueError('unsupported_history')
         if getattr(self.scene,'edit_group',None) is not None and not allow_edit:raise ValueError('group_edit_context')
         self.notice()
@@ -207,13 +207,14 @@ class MotionCertificate:
         from .light_proxy import metadata
         from .layer_scope import layer_name
         raw=(getattr(self.scene,'plugin_data',{}) or {}).get(KEY,{}) or {}
-        if raw.get('d5_lights') or raw.get('d5_proxy_ids'):raise ValueError('host_lights_require_full_update')
+        if not allow_lights and (raw.get('d5_lights') or raw.get('d5_proxy_ids')):
+            raise ValueError('host_lights_require_full_update')
         groups=[];seen=set();dependencies=set()
         def walk(items,parent,root_layer,path):
             for index,g in enumerate(items):
                 if id(g) in seen:raise ValueError('group_cycle_or_alias')
                 seen.add(id(g))
-                if metadata(g):raise ValueError('host_light_proxy_requires_full_update')
+                if not allow_lights and metadata(g):raise ValueError('host_light_proxy_requires_full_update')
                 m=g.mesh;serial=getattr(m,'_mut_serial',None)
                 if not isinstance(serial,int):raise ValueError('mesh_serial_unavailable')
                 here=path+(index,);layer=root_layer if root_layer is not None else layer_name(g.layer)
@@ -286,13 +287,17 @@ class MotionCertificate:
         return self.unchanged_report(baseline)['unchanged']
 
     def unchanged_report(self,baseline):
-        current=self.capture(allow_edit=True)
+        current=self.capture(allow_edit=True,allow_lights=True)
         keys=('cv','epoch','local_epoch','trace_sequence','global','loose','groups')
         changed=[k for k in keys if current[k]!=baseline[k]]
         before=json.loads(baseline['environment']);after=json.loads(current['environment'])
         environment_fields=sorted(k for k in set(before)|set(after) if before.get(k)!=after.get(k))
-        dependencies=[{'file':Path(p).name,'reason':'unavailable' if stamp is None or self._stat(p) is None else 'changed'}
-                      for p,stamp in baseline['dependencies'].items() if stamp is None or self._stat(p)!=stamp]
+        dependencies=[]
+        for path, stamp in baseline['dependencies'].items():
+            actual = self._stat(path)
+            if stamp is None or actual != stamp:
+                dependencies.append({'file': Path(path).name,
+                                     'reason': 'unavailable' if stamp is None or actual is None else 'changed'})
         group_checks=[]
         for a,b in zip(baseline['groups'],current['groups']):
             if a==b:continue

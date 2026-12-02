@@ -10,9 +10,14 @@ Copyright (C) 2026 Victor Crespo (3dvic.com · github.com/vicc3d)
 Source: https://github.com/vicc3d/ingetrazo-blender
 Location: vendor/ingetrazo_io/
 License: GPL-3.0-or-later. Upstream source headers and manifest are retained.
-The bundled importer files are unmodified. The bridge imports its build API;
+The bridge adapts the imported mesh builder for LiveSync and loads its build API;
 it does not register this package as a Blender extension. Upstream declares
 Blender 5.0 minimum; this bridge separately tests the import path on 4.5.4.
+
+The mesh builder uses the 2D triangulation from IngeTrazo 0.6.0
+(core/triangulate.py, GPL-3.0-or-later, copyright Marco Sumari Tellez and
+IngeTrazo contributors). Its Mapbox earcut port retains the ISC notice in
+vendor/ingetrazo_io/earcut.LICENSE.txt.
 
 External dependencies, not included in this package:
 - IngeTrazo 0.5.11 (its installed Python/Qt runtime runs the control panel)

@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+from time import perf_counter
 import zipfile
 
 DEFAULT_LAYER = 'Layer 0'
@@ -79,6 +80,29 @@ def light_layers(scene):
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                      separators=(',', ':')).encode()).hexdigest()
+
+
+def reconnect_key(path, request, scope_version, blender_version, sdk_version, source_link):
+    """Compare the exact host export, plus sync inputs outside the archive."""
+    policy = clean_policy(request.get('layer_policy'))
+    if 'hold' in policy.values():
+        return None
+    with Path(path).open('rb') as stream:
+        content = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return fingerprint([scope_version, blender_version, list(sdk_version), source_link,
+                        content, policy, request.get('d5_lights', []),
+                        request.get('d5_light_layers', {}), request.get('d5_light_ids', [])])
+
+
+def reconnect_scope(state, key, baseline):
+    """Read only data attached to a validated on-disk receipt."""
+    cache = (state or {}).get('reconnect_snapshot', {})
+    if (key and baseline and isinstance(cache, dict) and cache.get('key') == key
+            and Path(state.get('scope_file', '')).name == Path(baseline).name):
+        scope = cache.get('scope')
+        if isinstance(scope, dict) and isinstance(scope.get('d5_lights'), list) and isinstance(scope.get('d5_light_ids'), list):
+            return copy.deepcopy(scope)
+    return None
 
 
 class Bundle:
@@ -424,16 +448,48 @@ class Composer:
                 self.materials[material.get('name')] = self.convert(material, bundle, False)
 
 
+def write_large_document(archive, document):
+    """Keep the same JSON bytes without building a second document-sized string."""
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'))
+    with archive.open('document.json', 'w', force_zip64=True) as stream:
+        def emit(text):
+            stream.write(text.encode('utf-8'))
+
+        def fields(mapping, *, scene=False):
+            emit('{')
+            for i, (key, value) in enumerate(mapping.items()):
+                if i:
+                    emit(',')
+                emit(encoder.encode(key) + ':')
+                if not scene and key == 'scene':
+                    fields(value, scene=True)
+                elif scene and key in ('groups','protos','faces','edges','materials','layers'):
+                    emit('[')
+                    for offset in range(0, len(value), 128):
+                        if offset:
+                            emit(',')
+                        emit(encoder.encode(value[offset:offset+128])[1:-1])
+                    emit(']')
+                else:
+                    emit(encoder.encode(value))
+            emit('}')
+
+        fields(document)
+
+
 def compose(current_path, baseline_path, policy, output_path, lights=None,
-            light_layer_map=None, known_light_ids=None, compact_legacy=False,stable_names=False):
+            light_layer_map=None, known_light_ids=None, compact_legacy=False,stable_names=False,
+            *, material_report=None, stream_output=False):
     """Return metrics + complete light batch. Caller commits baseline only
     after D5 send AND atomic Blender-ID checkpoint both succeed.
     """
+    started = perf_counter()
     policy = clean_policy(policy)
     current = Bundle(current_path)
     previous = None
     try:
         previous = Bundle(baseline_path) if baseline_path else None
+        opened = perf_counter()
         if any(mode == 'hold' for mode in policy.values()) and previous is None:
             raise ValueError('尚無0.9版成功同步基準；請先將圖層設為正常同步並成功更新一次，再暫時不更新')
         if compact_legacy and stable_names:raise ValueError('名稱識別保護模式不可合併舊材質，請關閉材質整理')
@@ -471,8 +527,11 @@ def compose(current_path, baseline_path, policy, output_path, lights=None,
         except ImportError:from visibility import stamp_groups,loose_visibility,VERSION_KEY,LOOSE
         # Snapshot each root's display, independent from shared tag collections.
         # Keeping original tag/material names avoids identity changes on hide.
-        selected_old=stamp_groups(selected_old,previous.scene,preserve=True) if previous else []
-        selected_new=stamp_groups(selected_new,current.scene)
+        # These JSON documents belong only to this call. Stamping changes
+        # group flags, so copying all embedded vertices and UVs is redundant.
+        selected_old=stamp_groups(selected_old,previous.scene,preserve=True,in_place=True) if previous else []
+        selected_new=stamp_groups(selected_new,current.scene,in_place=True)
+        selected = perf_counter()
         old_groups = [composer.convert_root(g, previous) for g in selected_old]
         if frozen_loose:
             faces = composer.convert(previous.scene.get('faces', []), previous)
@@ -483,6 +542,7 @@ def compose(current_path, baseline_path, policy, output_path, lights=None,
             composer.registry(previous)
         composer.prepare_materials(selected_new,current,
                                    {'faces':current.scene.get('faces',[]),'edges':current.scene.get('edges',[])} if loose_mode=='normal' else None)
+        materials_prepared = perf_counter()
         new_groups = [composer.convert_root(g, current, True) for g in selected_new]
         if loose_mode == 'normal':
             faces = composer.convert(current.scene.get('faces', []), current, True)
@@ -542,13 +602,22 @@ def compose(current_path, baseline_path, policy, output_path, lights=None,
                 'light_layers':effective_map,'known_light_ids':known,
                 'material_aliases_v2':alias_ledger,MATERIAL_BINDINGS:composer.binding_ledger()}
         if composer.named:meta['named_materials_v1']=composer.named.entries
+        if material_report is not None:
+            material_report['materials'] = meta.get('named_materials_v1', {})
         output = {k:copy.deepcopy(v) for k,v in current.data.items() if k not in ('scene',META)}
         output.update(scene=scene)
         output[META] = meta
+        composition_finished = perf_counter()
         output_path=Path(output_path)
         with zipfile.ZipFile(output_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
-            archive.writestr('document.json',json.dumps(output,ensure_ascii=False,separators=(',',':')))
-            for name,data in composer.members.items():archive.writestr(name,data)
+            if stream_output:
+                write_large_document(archive, output)
+            else:
+                archive.writestr('document.json',json.dumps(output,ensure_ascii=False,separators=(',',':')))
+            for name,data in composer.members.items():
+                compression = zipfile.ZIP_STORED if stream_output and Path(name).suffix.lower() in (
+                    '.png','.jpg','.jpeg','.webp') else None
+                archive.writestr(name,data,compress_type=compression)
         return {'held_root_groups':len(selected_old),'normal_root_groups':len(selected_new),
                 'omitted_root_groups':omitted,'loose_mode':loose_mode,
                 'layer_policy':policy,'d5_lights':effective_lights,'d5_light_ids':known,
@@ -562,6 +631,13 @@ def compose(current_path, baseline_path, policy, output_path, lights=None,
                 'material_identity_migrated':bool(previous and MATERIAL_BINDINGS not in previous_meta),
                 'material_policy_changed':bool(previous and previous_meta.get('policy',{})!=policy),
                 'material_binding_scopes':len(composer.bindings),
+                'compose_detail':{
+                    'read_snapshots_seconds': opened - started,
+                    'select_layers_seconds': selected - opened,
+                    'prepare_materials_seconds': materials_prepared - selected,
+                    'assemble_snapshot_seconds': composition_finished - materials_prepared,
+                    'write_snapshot_seconds': perf_counter() - composition_finished,
+                },
                 'compact_legacy_materials':bool(compact_legacy),
                 'legacy_aliases_collapsed':sum(max(0,len(names)-1) for names in composer.candidates.values()) if compact_legacy else 0}
     finally:

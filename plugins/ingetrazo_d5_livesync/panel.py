@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QTimer, QSettings, QUrl, Signal, Qt, QStandardPaths
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QGroupBox,
-    QPushButton, QLineEdit, QFileDialog, QDoubleSpinBox, QApplication, QCheckBox, QMessageBox)
+    QPushButton, QLineEdit, QFileDialog, QDoubleSpinBox, QApplication, QCheckBox, QMessageBox, QDialog)
 from .transport import SnapshotSession, read_json, write_json
 from .launcher import launch
 from .schedule import SyncSchedule
@@ -27,6 +27,7 @@ class SyncPanel(QWidget):
         super().__init__()
         self.app = app
         self.process = None
+        self.skp_catalog_task = None
         self.session = None
         self.bound_scene = self.bound_mesh = None
         self.dirty_at = None
@@ -40,6 +41,7 @@ class SyncPanel(QWidget):
         self.last_error=''
         self.source_recorder=None
         self.motion_certificate=None;self.force_full_next=False
+        self.reapplying_materials = False
         self.renderer_watch=None;self.stop_reason='';self.preview_was_active=False
         self.settings = QSettings("IngeTrazo", "D5LiveSyncBridge")
         self.schedule = SyncSchedule(self.settings.value("paused", False, type=bool))
@@ -48,6 +50,7 @@ class SyncPanel(QWidget):
         self.layer_dialog = None
         self.duplicate_dialog=None
         self.backup_dialog=None
+        self.storage_dialog=None
         layout = QVBoxLayout(self)
         intro = QLabel("在 IngeTrazo 編輯，由背景 Blender 與官方 D5 Sync 自動更新 D5。首次連接可能需要在 D5 選擇專案。首次啟動本版後，請儲存一次 IGZ 以記住固定關聯。")
         intro.setWordWrap(True)
@@ -93,9 +96,19 @@ class SyncPanel(QWidget):
         layer_button = QPushButton("圖層同步範圍…")
         layer_button.clicked.connect(self.open_layers)
         layout.addWidget(layer_button)
-        daily=QGroupBox('日常操作');daily_layout=QVBoxLayout(daily);actions=QHBoxLayout();daily_layout.addLayout(actions);layout.addWidget(daily)
+        daily = QGroupBox('日常同步')
+        daily_layout = QVBoxLayout(daily)
+        connection = QHBoxLayout()
+        daily_layout.addLayout(connection)
+        actions = QHBoxLayout()
+        layout.insertWidget(1, daily)
         self.start_button = QPushButton("啟動連線")
         self.start_button.clicked.connect(self.start)
+        self.stop_button = QPushButton("停止同步")
+        self.stop_button.clicked.connect(lambda: self.stop())
+        connection.addWidget(self.start_button)
+        connection.addWidget(self.stop_button)
+        daily_layout.addLayout(actions)
         self.pause_button = QPushButton("暫停")
         self.pause_button.setCheckable(True)
         self.pause_button.setStyleSheet("QPushButton:checked { background-color: #eda13b; color: #201500; font-weight: bold; }")
@@ -108,17 +121,26 @@ class SyncPanel(QWidget):
         self.now_button.setToolTip('立即更新一次；暫停時使用，完成後仍維持暫停。')
         self.now_button.clicked.connect(self.sync_now)
         actions.addWidget(self.now_button)
-        daily_note=QLabel('暫停保留連線；重新整理會立即更新一次，完成後仍維持原暫停狀態。');daily_note.setWordWrap(True);daily_layout.addWidget(daily_note)
-        self.advanced_toggle=QPushButton('▶ 進階操作');self.advanced_toggle.setCheckable(True);layout.addWidget(self.advanced_toggle)
-        self.advanced_section=QGroupBox('進階操作');advanced=QVBoxLayout(self.advanced_section)
-        connection=QHBoxLayout();connection.addWidget(self.start_button);advanced.addLayout(connection)
+        daily_note = QLabel('新案與已移轉的專案都從這裡啟動。日常同步不讀取 D5A。')
+        daily_note.setWordWrap(True)
+        daily_layout.addWidget(daily_note)
+        recovery = QGroupBox('舊案材質移轉')
+        recovery_layout = QVBoxLayout(recovery)
+        self.material_recovery_status = QLabel()
+        self.material_recovery_status.setWordWrap(True)
+        recovery_layout.addWidget(self.material_recovery_status)
+        self.material_recovery_button = QPushButton("重新套用 D5A 材質…")
+        self.material_recovery_button.setToolTip("停止同步後，可設定首次移轉或重新套用本案已保存的 D5A。")
+        self.material_recovery_button.clicked.connect(self.start_material_recovery)
+        recovery_layout.addWidget(self.material_recovery_button)
+        layout.insertWidget(2, recovery)
+        self.advanced_toggle=QPushButton('▶ 進階操作與診斷');self.advanced_toggle.setCheckable(True);layout.addWidget(self.advanced_toggle)
+        self.advanced_section=QGroupBox('進階操作與診斷');advanced=QVBoxLayout(self.advanced_section)
         self.full_button=QPushButton('強制完整更新…');self.full_button.clicked.connect(self.sync_full_now)
-        self.stop_button = QPushButton("停止同步")
-        self.stop_button.clicked.connect(lambda: self.stop())
-        connection.addWidget(self.stop_button);advanced.addWidget(self.full_button);advanced.addWidget(self.compact_materials)
+        advanced.addWidget(self.full_button);advanced.addWidget(self.compact_materials)
         layout.addWidget(self.advanced_section);self.advanced_section.hide()
         self.advanced_toggle.toggled.connect(self.advanced_section.setVisible)
-        self.advanced_toggle.toggled.connect(lambda opened:self.advanced_toggle.setText('▼ 進階操作' if opened else '▶ 進階操作'))
+        self.advanced_toggle.toggled.connect(lambda opened:self.advanced_toggle.setText(('▼' if opened else '▶') + ' 進階操作與診斷'))
         records=QGroupBox('紀錄與備份');record_layout=QVBoxLayout(records);layout.addWidget(records)
         folder = QPushButton("開啟同步紀錄")
         folder.clicked.connect(self.open_folder)
@@ -134,6 +156,7 @@ class SyncPanel(QWidget):
         advanced.addWidget(self.detailed_log)
         export_button=QPushButton('匯出診斷包…');export_button.clicked.connect(self.export_performance_bundle);record_layout.addWidget(export_button)
         backup_button=QPushButton('橋接備份與還原…');backup_button.clicked.connect(self.open_bridge_backups);record_layout.addWidget(backup_button)
+        storage_button=QPushButton('D5 材質資料存放位置…');storage_button.clicked.connect(self.open_storage);record_layout.addWidget(storage_button)
         self.duplicate_scan=QCheckBox('辨識重複模型（只讀報告）')
         self.duplicate_scan.setChecked(self.settings.value('duplicate_scan',True,type=bool))
         self.duplicate_scan.toggled.connect(lambda value:self.settings.setValue('duplicate_scan',value))
@@ -143,6 +166,10 @@ class SyncPanel(QWidget):
         self.status = QLabel("尚未啟動。需要已安裝官方 D5 LiveSync for Blender 1.0.0.0028。")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        from .save_reminder import SaveReminder
+        self.save_reminder=SaveReminder();self.save_notice=QLabel();self.save_notice.setWordWrap(True)
+        self.save_notice.setStyleSheet('color:#a85e00; background:#fff5dc; padding:6px;');self.save_notice.hide();layout.addWidget(self.save_notice)
+        self.save_timer=QTimer(self);self.save_timer.setInterval(1000);self.save_timer.timeout.connect(self.refresh_save_notice);self.save_timer.start()
         self.metrics = QLabel("同步模型、材質與工具列建立的 D5 光源。不連動建模視角或最終出圖。")
         self.metrics.setWordWrap(True)
         layout.addWidget(self.metrics)
@@ -156,10 +183,18 @@ class SyncPanel(QWidget):
         QApplication.instance().aboutToQuit.connect(self.shutdown)
         from .status_ui import SyncStatusMonitor
         self.progress = SyncStatusMonitor(self)
+        self.refresh_material_recovery_status()
         self.buttons()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_material_recovery_status()
 
     def open_sync_status(self):
         self.progress.show()
+
+    def refresh_save_notice(self):
+        text=self.save_reminder.text(self.app);self.save_notice.setText(text);self.save_notice.setVisible(bool(text))
 
     def open_duplicate_report(self):
         from .duplicate_ui import DuplicateReportDialog
@@ -173,19 +208,28 @@ class SyncPanel(QWidget):
         if self.backup_dialog is None:self.backup_dialog=BridgeBackupsDialog(self)
         self.backup_dialog.refresh();self.backup_dialog.show()
 
+    def open_storage(self):
+        from .storage_ui import StorageDialog
+        if self.storage_dialog is None:self.storage_dialog=StorageDialog(self)
+        self.storage_dialog.refresh();self.storage_dialog.show()
+
     def buttons(self):
         active = self.process is not None and self.process.poll() is None
         file_busy=getattr(self,'bridge_file_task',False)
+        if getattr(self, '_recovery_was_file_busy', False) and not file_busy:
+            self.refresh_material_recovery_status()
+        self._recovery_was_file_busy = file_busy
         self.start_button.setEnabled(not active and not file_busy)
-        self.now_button.setEnabled(self.running and not file_busy)
+        self.now_button.setEnabled(self.running and not self.reapplying_materials and not file_busy)
         self.pause_button.setEnabled(True)
         self.pause_button.setChecked(self.schedule.paused)
         self.resume_button.setEnabled(self.schedule.paused)
         self.stop_button.setEnabled(active)
         self.compact_materials.setEnabled(not active)
         self.detailed_log.setEnabled(not active)
-        self.fast_motion.setEnabled(not active);self.full_button.setEnabled(self.running and not file_busy)
+        self.fast_motion.setEnabled(not active);self.full_button.setEnabled(self.running and not self.reapplying_materials and not file_busy)
         self.partial_updates.setEnabled(not active)
+        self.material_recovery_button.setEnabled(not active and not file_busy)
         self.duplicate_scan.setEnabled(not active)
         self.blender.setEnabled(not active)
         self.d5.setEnabled(not active)
@@ -222,12 +266,41 @@ class SyncPanel(QWidget):
                 stream.seek(0,2);stream.seek(max(0,stream.tell()-8192));return stream.read().decode('utf-8',errors='replace')
         except OSError:return ''
 
+    def recovery_setup_path(self, project_id=None):
+        from .light_data import KEY
+        from .recovery_diagnostics import setup_path
+        if project_id is None:
+            project_id=((getattr(self.app.scene,'plugin_data',{}) or {}).get(KEY) or {}).get('bridge_project_id')
+        cache=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'IngeTrazoD5Bridge'
+        return setup_path(cache,project_id)
+
+    def save_recovery_diagnostic(self, report, project_id=None):
+        self.last_recovery_diagnostic=(self.app.scene,report)
+        path=self.recovery_setup_path(project_id)
+        if path is not None:
+            try:
+                path.parent.mkdir(parents=True,exist_ok=True)
+                write_json(path,report)
+            except OSError:
+                # Still include the report in this window's next diagnostic export.
+                pass
+
+    def recovery_diagnostic(self):
+        path=self.recovery_setup_path()
+        scene,report=getattr(self,'last_recovery_diagnostic',(None,{}))
+        return report if scene is self.app.scene else read_json(path,{}) if path else {}
+
     def diagnostics(self):
         from . import __version__
         from .layer_scope import host_policy
         data={'compact_legacy_materials':self.compact_materials.isChecked(),'layer_sync_modes':host_policy(self.app.scene),'bridge':__version__,'blender':self.blender.text(),'d5':self.d5.text(),'error':self.last_error,'status':self.status.text()}
         data['source_diagnostic_errors']=list(self.source_recorder.errors) if self.source_recorder else []
         data['d5_monitor']=self.renderer_watch.report() if self.renderer_watch else {'armed':False}
+        setup=self.recovery_diagnostic()
+        if setup:data['legacy_material_setup']={k:v for k,v in setup.items() if k!='issues'}
+        from .shared_storage import scene_storage
+        try:data['bridge_storage']=scene_storage(self.app.scene,self.settings) or {'mode':'local'}
+        except (OSError,ValueError) as exc:data['bridge_storage_error']=str(exc)
         if self.session:
             data.update(preflight=read_json(self.session.directory/'preflight.json',{}),worker=read_json(self.session.directory/'status.json',{}),
                         performance=read_json(self.session.directory/'performance-latest.json',{}),log_tail=self.log_tail())
@@ -235,6 +308,10 @@ class SyncPanel(QWidget):
             config=read_json(self.session.directory/'config.json',{})
             if config.get('project_directory'):
                 data['backup']=read_json(Path(config['project_directory'])/'backup-status.json',{})
+                data['replica_backup']=read_json(Path(config['project_directory'])/'replica-status.json',{})
+                from .project_store import lock_info
+                data['shared_writer']=lock_info(config['project_directory'])
+                data['shared_health']=read_json(Path(config['project_directory'])/'shared-health.json',{})
             duplicates=read_json(self.session.directory/'duplicate-models-latest.json',{})
             data['duplicate_models']={k:duplicates.get(k) for k in ('revision','summary','applied','sdk_instancing_verified','errors')}
         return json.dumps(data,ensure_ascii=False,indent=2)
@@ -248,7 +325,11 @@ class SyncPanel(QWidget):
         if not path:return
         if not path.lower().endswith('.zip'):path+='.zip'
         try:
-            export_bundle(self.session.directory if self.session else None,path,self.diagnostics())
+            working_scene=self.bound_scene is self.app.scene or self.bound_scene is None
+            session_dir=self.session.directory if self.session and working_scene else None
+            project=read_json(session_dir/'config.json',{}).get('project_directory') if session_dir else None
+            export_bundle(session_dir,path,self.diagnostics(),
+                          recovery_setup=self.recovery_diagnostic(),project=project)
             self.settings.setValue('diagnostic_export_directory',str(Path(path).resolve().parent));self.settings.sync()
             self.status.setText('診斷包已匯出：'+path)
             QMessageBox.information(self,'匯出診斷包','已匯出：\n'+path)
@@ -271,8 +352,213 @@ class SyncPanel(QWidget):
     def matches(self):
         return self.app.scene is self.bound_scene and self.app.scene.loose_mesh is self.bound_mesh
 
-    def start(self):
-        if getattr(self,'bridge_file_task',False):
+    def ensure_project(self):
+        import re
+        import uuid
+        from core.history import SetPluginDataCommand
+        from .light_data import KEY
+        from .shared_storage import resolve_project
+
+        raw = dict((getattr(self.app.scene, 'plugin_data', {}) or {}).get(KEY, {}) or {})
+        project_id = raw.get('bridge_project_id')
+        if not isinstance(project_id, str) or not re.fullmatch(r'[0-9a-f]{32}', project_id):
+            if 'bridge_storage' in raw:
+                raise ValueError('文件的共用專案識別遺失，拒絕建立新識別')
+            raw['bridge_project_id'] = uuid.uuid4().hex
+            self.app.viewport.history.execute(SetPluginDataCommand(KEY, raw))
+            self.app.viewport.notify_scene_changed()
+            self.app.viewport.update()
+        return resolve_project(self.app.scene, self.settings)
+
+    def start_material_recovery(self):
+        if self.process and self.process.poll() is None:
+            return
+        self.choose_material_recovery(start_after=True)
+
+    def saved_recovery_configured(self, scene):
+        from .light_data import KEY
+        from .material_recovery import recovery_configured
+        from .shared_storage import resolve_project
+
+        data = (getattr(scene, 'plugin_data', {}) or {}).get(KEY) or {}
+        return bool(data.get('bridge_project_id')) and recovery_configured(
+            resolve_project(scene, self.settings, create_local=False)
+        )
+
+    def refresh_material_recovery_status(self):
+        try:
+            configured = self.saved_recovery_configured(self.app.scene)
+        except (OSError, ValueError):
+            self.material_recovery_status.setText('目前無法讀取本案的橋接資料。')
+            self.material_recovery_button.setText('舊案材質移轉…')
+            return
+        self.material_recovery_status.setText(
+            '本案已有 D5A 與原 SKP 路徑設定。' if configured else
+            '本案尚未設定。原模型若是直接匯入 D5 的 SKP，可從這裡移轉。'
+        )
+        self.material_recovery_button.setText(
+            '重新套用 D5A 材質…' if configured else '首次移轉舊案材質…'
+        )
+
+    def choose_saved_recovery_action(self, start_after):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('重新套用 D5A 材質' if start_after else '管理舊案材質來源')
+        layout = QVBoxLayout(dialog)
+        if start_after:
+            notice = QLabel(
+                '先在 D5 開啟要更新的專案副本。已對應的面會套用已保存的 D5A 外觀。'
+            )
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
+        files = QFormLayout()
+        files.addRow('D5A 材質來源', QLabel('已保存'))
+        files.addRow('原 SKP 匯入路徑', QLabel('已保存'))
+        layout.addLayout(files)
+
+        action = None
+
+        def accept_choice(choice):
+            nonlocal action
+            action = choice
+            dialog.accept()
+
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        if start_after:
+            saved = QPushButton('套用已保存的 D5A')
+            saved.clicked.connect(lambda: accept_choice('saved'))
+            actions.addWidget(saved)
+        replace = QPushButton('更換來源檔…')
+        replace.clicked.connect(lambda: accept_choice('new'))
+        actions.addWidget(replace)
+        cancel = QPushButton('取消')
+        cancel.clicked.connect(dialog.reject)
+        actions.addWidget(cancel)
+
+        paths = QPushButton('▶ 路徑設定')
+        paths.setCheckable(True)
+        rebind = QPushButton('只更新原 SKP 路徑…')
+        rebind.setToolTip('只變更 SKP 路徑，不套用 D5A。')
+        rebind.clicked.connect(lambda: accept_choice('rebind'))
+        paths.toggled.connect(rebind.setVisible)
+        paths.toggled.connect(lambda opened: paths.setText(('▼' if opened else '▶') + ' 路徑設定'))
+        layout.addWidget(paths)
+        layout.addWidget(rebind)
+        rebind.hide()
+        cancel.setFocus()
+        dialog.exec()
+        return action
+
+    def choose_material_recovery(self, *, start_after=False):
+        if (self.process and self.process.poll() is None) or getattr(self, "bridge_file_task", False):
+            return False
+        scene = self.app.scene
+        try:
+            configured = self.saved_recovery_configured(scene)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "無法讀取橋接資料", str(exc))
+            return False
+        while self.app.scene is scene:
+            action = self.choose_saved_recovery_action(start_after) if configured else 'new'
+            if action is None or self.app.scene is not scene:
+                break
+            if action == 'saved':
+                self.start(reapply_materials=True)
+                return self.checking
+            if action == 'rebind':
+                return self.select_recovery_files(scene, start_after=start_after, reuse=True)
+            if self.confirm_recovery_file_selection(start_after, can_go_back=configured):
+                if self.app.scene is not scene:
+                    return False
+                return self.select_recovery_files(scene, start_after=start_after, reuse=False)
+            if not configured:
+                break
+        return False
+
+    def confirm_recovery_file_selection(self, start_after, *, can_go_back=False):
+        guide = QMessageBox(self)
+        guide.setWindowTitle("選擇舊案移轉來源" if start_after else "首次設定 D5 舊材質")
+        guide.setText("請先在 D5 開啟替換前的專案副本，並匯出要接手的既有模型。")
+        next_step = ("兩檔選完即開始移轉。無法對應的面會沿用 IGZ 材質。" if start_after else
+                     "兩檔選完會保存本案的舊材質設定。")
+        guide.setInformativeText(
+            "1. 選 D5 匯出的模型檔（.d5a），讀取你在 D5 調好的材質。\n"
+            "2. 選 D5 當初匯入的 SketchUp 檔（.skp），沿用原匯入路徑。\n\n"
+            f"{next_step}\n新案直接使用「啟動連線」。"
+        )
+        proceed = guide.addButton("開始選檔", QMessageBox.ButtonRole.AcceptRole)
+        cancel = guide.addButton("返回" if can_go_back else "取消", QMessageBox.ButtonRole.RejectRole)
+        guide.setDefaultButton(proceed)
+        guide.setEscapeButton(cancel)
+        guide.exec()
+        return guide.clickedButton() == proceed
+
+    def select_recovery_files(self, scene, *, start_after, reuse):
+        from .material_recovery import (UnsupportedAppearance, install_recovery, rebind_source,
+                                        recovery_required, verify_rebind_source)
+        from .project_store import ProjectLease
+        from .shared_storage import scene_storage
+        from .recovery_diagnostics import setup_report
+
+        archive = ""
+        if not reuse:
+            archive, _ = QFileDialog.getOpenFileName(self, "1/2 選擇 D5 模型匯出檔（.d5a）", "", "D5 模型 (*.d5a)")
+            if not archive or self.app.scene is not scene:
+                return False
+        title = "選擇 D5 原始匯入的 SketchUp 檔（.skp）"
+        source, _ = QFileDialog.getOpenFileName(self, title if reuse else "2/2 " + title,
+                                               str(Path(archive).parent) if archive else "", "SketchUp (*.skp)")
+        if not source or self.app.scene is not scene:
+            return False
+        archive_name,source_name=(Path(p).name if p else '' for p in (archive,source))
+        result={}
+        try:
+            project = self.ensure_project()
+            storage = scene_storage(scene, self.settings)
+            override = 'shared_recovery_skp/' + storage['storage_id'] if storage else None
+            lease = ProjectLease(project).acquire()
+            try:
+                if reuse and override:
+                    self.settings.setValue(override, str(verify_rebind_source(project, source)))
+                    self.settings.sync()
+                elif reuse:
+                    rebind_source(project, source)
+                else:
+                    result=install_recovery(project, archive, source, generic=not recovery_required(project.name),
+                                            extended_channels=start_after) or {}
+                    if override:self.settings.remove(override)
+            finally:
+                lease.close()
+        except UnsupportedAppearance as exc:
+            self.save_recovery_diagnostic(setup_report('setup_failed',archive_name,source_name,
+                error=str(exc),issues=exc.issues,materials=exc.catalog_materials),project.name)
+            dialog = QMessageBox(QMessageBox.Icon.Warning, '無法完整還原舊材質', str(exc),
+                                 QMessageBox.StandardButton.Ok, self)
+            dialog.setInformativeText('本次未更新材質設定或向 D5 傳送。可展開詳細資料查看材質和欄位。')
+            dialog.setDetailedText(exc.details)
+            dialog.exec()
+            return False
+        except (OSError, ValueError, RuntimeError) as exc:
+            error=str(exc)
+            for value,name in ((archive,archive_name),(source,source_name)):
+                if value:error=error.replace(value,name)
+            self.save_recovery_diagnostic(setup_report('setup_failed',archive_name,source_name,error=error))
+            QMessageBox.warning(self, "無法保存舊案材質", str(exc))
+            return False
+        issues=result.get('issues',{})
+        stage='rebound' if reuse else 'validated_with_warnings' if issues else 'validated'
+        self.save_recovery_diagnostic(setup_report(stage,archive_name,source_name,
+                                                   materials=result.get('catalog_materials'),issues=issues),project.name)
+        self.compact_materials.setChecked(False)
+        self.refresh_material_recovery_status()
+        message = '已更新原 SKP 路徑。' if reuse else '已保存本案的 D5 舊材質設定。'
+        self.status.setText(message + (f" 匯出檔有 {len(issues)} 款待核對，可查看診斷。" if issues else ""))
+        if start_after and not reuse:
+            self.start(reapply_materials=True)
+        return True
+
+    def start(self, *, reapply_materials=False):
+        if getattr(self,'bridge_file_task',False) or (self.skp_catalog_task is not None and self.skp_catalog_task.isRunning()):
             self.status.setText('橋接檔案作業尚未完成，請稍候再開始同步。');return
         if self.process and self.process.poll() is None:
             return
@@ -280,6 +566,7 @@ class SyncPanel(QWidget):
             self.cancelled=False;self.last_error='';self.status.setStyleSheet('')
             if self.motion_certificate:self.motion_certificate.close();self.motion_certificate=None
             self.session=None;self.process=None;self.source_recorder=None;self.force_full_next=False
+            self.reapplying_materials = reapply_materials
             self.progress.begin_start()
             self.detect()
             blender = clean_path(self.blender.text())
@@ -291,22 +578,14 @@ class SyncPanel(QWidget):
             self.settings.setValue("blender", str(blender))
             self.settings.setValue("d5", str(d5))
             cache = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "IngeTrazoD5Bridge" / "sessions"
-            # Persist with the IGZ through the same host history command that
-            # the existing light tools use; no geometry is touched.
-            import uuid
-            from core.history import SetPluginDataCommand
-            from .light_data import KEY
-            raw=dict((getattr(self.app.scene, 'plugin_data', {}) or {}).get(KEY, {}) or {})
-            project_id=raw.get('bridge_project_id')
-            new_identity=not isinstance(project_id,str) or len(project_id)!=32
-            if new_identity:
-                project_id=uuid.uuid4().hex
-                raw['bridge_project_id']=project_id
-                self.app.viewport.history.execute(SetPluginDataCommand(KEY,raw))
-                self.app.viewport.notify_scene_changed()
-                self.app.viewport.update()
-            from .project_store import project_directory
-            project=project_directory(cache.parent,project_id)
+            from .shared_storage import scene_storage
+            project = self.ensure_project()
+            project_id = project.name
+            self.bound_storage = scene_storage(self.app.scene, self.settings)
+            from .material_recovery import PUBLIC_PROJECT_ID, recovery_configured
+            if reapply_materials and not recovery_configured(project):
+                raise ValueError("請先在「重新套用 D5A 材質」選擇 D5A 和原始 SKP。")
+            public_test = reapply_materials and project_id == PUBLIC_PROJECT_ID
             self.session = SnapshotSession(cache)
             self.bound_scene = self.app.scene
             self.bound_mesh = self.app.scene.loose_mesh
@@ -315,8 +594,14 @@ class SyncPanel(QWidget):
             self.allowed_revision = 0
             self.retry_request = 0
             self.write_control()
+            source_override = (self.settings.value('shared_recovery_skp/'+self.bound_storage['storage_id'], '')
+                               if self.bound_storage else '')
             write_json(self.session.directory / "config.json", {"d5_path": str(d5), "incremental_d5": not self.compatibility.isChecked(),
                 "project_directory": str(project), "project_id": project_id,
+                "shared_storage":scene_storage(self.app.scene,self.settings),
+                "explicit_material_reapply":reapply_materials,
+                "material_recovery_source_override":str(source_override or ''),
+                "public_recovery_project":public_test,
                 "detailed_log":self.detailed_log.isChecked(),
                 "duplicate_scan":self.duplicate_scan.isChecked(),
                 "fast_transforms":self.fast_motion.isChecked(),
@@ -324,6 +609,10 @@ class SyncPanel(QWidget):
                 "compact_legacy_materials": self.compact_materials.isChecked()})
             self.log_file = (self.session.directory / "worker.log").open("w", encoding="utf-8")
             self.process = launch(blender, Path(__file__).parent/'preflight.py', self.session.directory, self.log_file)
+            if reapply_materials and self.start_skp_catalog(project,source_override):
+                config_path = self.session.directory / 'config.json'
+                config = read_json(config_path, {})
+                write_json(config_path, {**config, 'skp_catalog_pending': True})
             self.checking=True;self.check_started=time.monotonic();self.running = False
             self.dirty_at = None
             self.status.setText('正在檢查同步環境。首次使用本版後，請儲存 IGZ，以保存固定關聯。')
@@ -334,6 +623,60 @@ class SyncPanel(QWidget):
                 self.log_file.close()
                 self.log_file = None
         self.buttons()
+
+    def confirm_public_recovery(self, report):
+        config_path = self.session.directory / "config.json"
+        config = read_json(config_path, {})
+        if not config.get("public_recovery_project") or report.get("public_recovery_confirmed") is True:
+            return True
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("公區材質試送")
+        dialog.setText("請確認 D5 開啟的是公區專案的測試副本。")
+        dialog.setInformativeText("這次會用原本的模型試送已核對的材質。部分貼圖及貼圖位置仍可能不同。")
+        start = dialog.addButton("已開啟副本，開始試送", QMessageBox.ButtonRole.AcceptRole)
+        cancel = dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() != start:
+            self.progress.stop("已取消公區材質試送")
+            self.status.setText("已取消公區材質試送。")
+            self.buttons()
+            return False
+        config["public_recovery_test"] = True
+        write_json(config_path, config)
+        return True
+
+    def start_skp_catalog(self,project,source_override):
+        from .backup_tasks import FileTask
+        from .material_recovery import PROFILE_NAME
+        from .skp_material_names import CATALOG_FILE
+        from .skp_surfaces import prepare_surface_catalog
+        profile=read_json(project/PROFILE_NAME/'profile.json',{})
+        if not isinstance(profile,dict) or profile.get('matching')!='surfaces-v1' or not profile.get('source'):
+            return
+        source=source_override or profile['source']
+        output=self.session.directory/CATALOG_FILE
+        cache=self.session.directory.parents[1]/'skp-catalogs'/(project.name+'.json')
+        if self.skp_catalog_task is not None:
+            self.skp_catalog_task.deleteLater()
+        def prepare():
+            from .perf_diagnostics import PerfRecorder
+            started=time.perf_counter()
+            catalog=prepare_surface_catalog(source,cache)
+            write_json(output,catalog)
+            PerfRecorder(output.parent,journal='source-events.jsonl').event(
+                'skp_surface_catalog_ready',seconds=time.perf_counter()-started,status=catalog.get('status'))
+        self.skp_catalog_task=FileTask(prepare,self)
+        def record_error(_, error):
+            if error:
+                try:
+                    write_json(output, {'status':'unavailable','message':error})
+                except OSError:
+                    pass
+        self.skp_catalog_task.result.connect(record_error)
+        self.skp_catalog_task.start()
+        return True
 
     def start_worker(self):
         if not self.matches():raise RuntimeError('檢查期間已切換模型，請為目前模型重新按 D5。')
@@ -350,6 +693,9 @@ class SyncPanel(QWidget):
         self.session.motion_certificate=self.motion_certificate
         self.session.partial_enabled=self.partial_updates.isChecked()
         self.session.motion_enabled=self.fast_motion.isChecked()
+        if self.reapplying_materials:
+            self.force_full_next = True
+            self.schedule.request()
         self.status.setText('檢查通過，正在連接 D5；首次可能需要在 D5 選擇模型關聯。')
         self.buttons()
 
@@ -363,7 +709,8 @@ class SyncPanel(QWidget):
         token = self.schedule.begin()
         self.exporting = True
         publishing_revision=self.session.revision if replace_pending else self.session.revision+1
-        trigger=('receiver_need_full' if replace_pending else 'manual_full' if self.force_full_next
+        trigger=('reapply_d5a' if self.reapplying_materials else
+                 'receiver_need_full' if replace_pending else 'manual_full' if self.force_full_next
                  else 'manual_update' if token[1] else 'initial' if not self.session.revision else 'document_changed')
         self.source_recorder.event('sync_requested',revision=publishing_revision,trigger=trigger,
                                    generation=token[0],published_generation=self.schedule.published_generation,
@@ -403,7 +750,14 @@ class SyncPanel(QWidget):
         if self.app.scene is not self.compact_scene:
             self.compact_materials.setChecked(False)
             self.compact_scene = self.app.scene
+            self.refresh_material_recovery_status()
         if not (self.running or self.checking):
+            return
+        from .shared_storage import scene_storage
+        try:storage_changed=scene_storage(self.app.scene,self.settings)!=getattr(self,'bound_storage',None)
+        except (OSError,ValueError):storage_changed=True
+        if storage_changed:
+            self.stop(reason='橋接資料位置設定已變更，同步停止；請核對共用配對後重新啟動。')
             return
         if not self.matches():
             self.stop()
@@ -416,6 +770,7 @@ class SyncPanel(QWidget):
         show_review(self)
 
     def document_closed(self, scene):
+        self.save_reminder.pending=[p for p in self.save_reminder.pending if p['scene'] is not scene]
         if scene is self.bound_scene:
             self.stop()
 
@@ -446,14 +801,14 @@ class SyncPanel(QWidget):
         self.buttons()
 
     def sync_now(self):
-        if self.running:
+        if self.running and not self.reapplying_materials:
             if not self.session.pending or self.schedule.dirty:
                 self.schedule.request()
             self.retry_request += 1
             self.write_control()
 
     def sync_full_now(self):
-        if not self.running:return
+        if not self.running or self.reapplying_materials:return
         if QMessageBox.question(self,'強制完整更新','將完整準備並傳送目前模型，耗時較長。確定執行？',
                                 QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
         self.force_full_next=True;self.schedule.request()
@@ -469,8 +824,14 @@ class SyncPanel(QWidget):
                 return
             report=read_json(self.session.directory/'preflight.json',{})
             self.checking=False
+            self.timer.stop()
             if report.get('ok') and code==0:
-                try:self.start_worker()
+                try:
+                    if not self.matches():
+                        raise RuntimeError('檢查期間已切換模型，請為目前模型重新按 D5。')
+                    if self.confirm_public_recovery(report) and not self.cancelled:
+                        self.start_worker()
+                        self.timer.start()
                 except Exception as exc:self.fail(exc)
             else:
                 self.fail(report.get('message') if report and not report.get('ok') else f'Blender 啟動檢查中斷（代碼 {code}）。請先開啟所選 Blender 確認能正常運作，再按「複製診斷」查看載入錯誤。')
@@ -506,7 +867,7 @@ class SyncPanel(QWidget):
                 self.stop()
                 self.status.setText(str(exc))
                 return
-            if (state.get('phase') in ('need_full','material_conflict') and state.get('processing_revision')==self.session.revision
+            if (not self.reapplying_materials and state.get('phase') in ('need_full','material_conflict') and state.get('processing_revision')==self.session.revision
                     and read_json(self.session.directory/'latest.json',{}).get('kind') in ('transforms','partial','visibility','full')
                     and (state.get('phase')!='material_conflict' or self.schedule.dirty or self.schedule.manual)
                     and not editing and not QApplication.mouseButtons()
@@ -532,7 +893,7 @@ class SyncPanel(QWidget):
                 self.last_error=message;self.status.setStyleSheet('color: #c33;')
             else:
                 self.status.setStyleSheet('')
-            if state.get("phase") in ("sent", "idle") and state.get("revision", 0) > self.last_metrics_revision:
+            if state.get("phase") in ("sent", "idle", "reapply_complete") and state.get("revision", 0) > self.last_metrics_revision:
                 self.last_metrics_revision = state["revision"]
                 from .perf_diagnostics import decision_reason
                 self.metrics.setText(
@@ -545,12 +906,14 @@ class SyncPanel(QWidget):
             self.running = False
             self.timer.stop()
             if self.cancelled:self.status.setText('背景同步已停止。')
-            elif state.get("phase") not in ("error", "stopped"):
+            elif state.get("phase") not in ("error", "stopped", "reapply_complete"):
                 self.fail(f'背景程序已結束（代碼 {self.process.returncode}）；請按「複製診斷」查看啟動錯誤。')
             if self.log_file:
                 self.log_file.close()
                 self.log_file = None
             self.buttons()
+            return
+        if self.reapplying_materials and self.session.revision:
             return
         if not self.running or self.exporting or not self.schedule.ready(
                 time.monotonic(), self.delay.value(), self.session.pending):
@@ -599,8 +962,12 @@ class SyncPanel(QWidget):
         if reason:self.status.setText(reason)
 
     def shutdown(self):
+        if self.storage_dialog is not None and self.storage_dialog.task is not None:
+            self.storage_dialog.task.wait()
         if self.backup_dialog is not None and self.backup_dialog.task is not None:
             self.backup_dialog.task.wait()
+        if self.skp_catalog_task is not None:
+            self.skp_catalog_task.wait()
         self.stop(force=True)
 
     def open_folder(self):

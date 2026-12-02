@@ -7,7 +7,8 @@ import datetime as dt
 import hashlib
 import json
 import os
-from pathlib import Path
+try:from .fs_paths import Path
+except ImportError:from fs_paths import Path
 import re
 import shutil
 import tempfile
@@ -19,10 +20,14 @@ _IO=threading.local()
 
 def background_io(enabled=True):_IO.background=enabled
 
+def cancel_io(callback=None):_IO.cancelled=callback
+
 def io_yield():
+    callback=getattr(_IO,'cancelled',None)
+    if callback and callback():raise InterruptedError('另一處備份已安全暫停，下次啟動會重試')
     if getattr(_IO,'background',False):time.sleep(.004)
 
-VERSION='0.9.11'
+VERSION='0.9.12'
 STATE='bridge-state.json'
 CHECKPOINT='checkpoint-state.pending.json'
 RESTORE='restore-transaction.json'
@@ -64,11 +69,15 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
-def copy_verified(source,target):
+def copy_verified(source,target,progress=None):
     source=Path(source);target=Path(target);target.parent.mkdir(parents=True,exist_ok=True)
     expected=digest(source)
     with source.open('rb') as src,target.open('wb') as dst:
-        for chunk in iter(lambda:src.read(1024*1024),b''):dst.write(chunk);io_yield()
+        copied=0
+        for chunk in iter(lambda:src.read(1024*1024),b''):
+            dst.write(chunk);copied+=len(chunk)
+            if progress:progress(copied)
+            io_yield()
         dst.flush();os.fsync(dst.fileno())
     if digest(source)!=expected or digest(target)!=expected:raise OSError('備份檔案複製驗證失敗')
     return {'sha256':expected,'bytes':target.stat().st_size}
@@ -77,8 +86,12 @@ def copy_verified(source,target):
 def validate_state(project,state,blend=None,files=True,scope_root=None):
     project,pid=project_info(project)
     if not isinstance(state,dict):raise ValueError('確認紀錄格式無效')
-    if (state.get('format')!=1 or state.get('receipt_confirmed') is not True or state.get('project_id')!=pid
-            or os.path.normcase(state.get('project_directory',''))!=os.path.normcase(str(project))):
+    try:from .project_store import shared_marker
+    except ImportError:from project_store import shared_marker
+    marker=shared_marker(project)
+    same_location=(state.get('shared_storage_id')==marker['storage_id'] if marker else
+                   not state.get('shared_storage_id') and os.path.normcase(state.get('project_directory',''))==os.path.normcase(str(project)))
+    if (state.get('format')!=1 or state.get('receipt_confirmed') is not True or state.get('project_id')!=pid or not same_location):
         raise ValueError('還原點不屬於目前專案或原始路徑')
     relative=state.get('scope_file','')
     if not re.fullmatch(r'scope-cache/scope-[0-9a-f]{64}\.igz',relative):raise ValueError('確認快照路徑無效')
@@ -101,6 +114,16 @@ def build_state(project,scope,metadata=None,blend=None):
            'scope_file':scope.relative_to(project).as_posix(),'scope_sha256':digest(scope),
            'blend_sha256':digest(blend or inside(project,'bridge.blend')),
            'confirmed_at':dt.datetime.now(dt.timezone.utc).isoformat(),**(metadata or {})}
+    try:from .project_store import shared_marker
+    except ImportError:from project_store import shared_marker
+    marker=shared_marker(project)
+    if marker:
+        try:previous=read_json(inside(project,STATE));validate_state(project,previous,files=False)
+        except FileNotFoundError:previous={}
+        try:from .project_transfer import model_path
+        except ImportError:from project_transfer import model_path
+        state['shared_storage_id']=marker['storage_id']
+        state['transfer_model_owners']=sorted(set(marker['model_owners']+previous.get('transfer_model_owners',[])+[model_path(str(project))]))
     validate_state(project,state,files=False)
     if Path(blend or inside(project,'bridge.blend')).stat().st_size==0 or scope.stat().st_size==0:raise ValueError('確認配對檔案為空')
     return state
@@ -291,6 +314,8 @@ def recover_restore(project):
     journal=inside(project,RESTORE)
     if not journal.exists():return False
     data=read_json(journal);project,pid=project_info(project)
+    remove_profile=data.get('remove_new_material_profile',False)
+    if type(remove_profile) is not bool:raise ValueError('還原交易舊材質狀態無效')
     rescue=inside(project,data['rescue'])
     if rescue.parent!=inside(project,ROOT) or not rescue.name.startswith('rescue-'):raise ValueError('還原救援路徑無效')
     metadata=read_json(rescue/'backup.json')
@@ -307,6 +332,7 @@ def recover_restore(project):
         target=inside(project,record['path'])
         if record['existed']:_replace_file(inside(rescue,record['path']),target)
         else:target.unlink(missing_ok=True)
+    if remove_profile:inside(project,'d5-material-recovery/profile.json').unlink(missing_ok=True)
     journal.unlink();return True
 
 
@@ -316,8 +342,10 @@ def restore_point(project,point):
     finally:lease.close()
 
 
-def _restore_point(project,point):
+def _restore_point(project,point,material_profile=None):
     project,pid=project_info(project);recover_restore(project)
+    profile=inside(project,'d5-material-recovery/profile.json') if material_profile is not None else None
+    if profile is not None and profile.exists():raise ValueError('目前已有舊材質設定，未覆寫原設定')
     m=_manifest(project,point,True);state=m['state']
     # A coherent current pair is also a normal, pinned recovery point.
     try:current_state(project)
@@ -331,7 +359,8 @@ def _restore_point(project,point):
         originals.append(record)
     atomic_json(rescue/'backup.json',{'format':1,'kind':'rescue','project_id':pid,'scope_file':state['scope_file'],
                                     'originals':originals,'d5_project_included':False})
-    atomic_json(inside(project,RESTORE),{'format':1,'rescue':rescue.relative_to(project).as_posix(),'scope_file':state['scope_file']})
+    atomic_json(inside(project,RESTORE),{'format':1,'rescue':rescue.relative_to(project).as_posix(),'scope_file':state['scope_file'],
+                                       'remove_new_material_profile':profile is not None})
     try:
         _replace_file(inside(point,state['scope_file']),inside(project,state['scope_file']))
         _replace_file(inside(point,'bridge.blend'),inside(project,'bridge.blend'))
@@ -339,7 +368,9 @@ def _restore_point(project,point):
         # Do not promote a pre-restore SDK checkpoint on next startup.
         inside(project,CHECKPOINT).unlink(missing_ok=True)
         inside(project,'bridge.checkpoint.blend').unlink(missing_ok=True)
-        current_state(project);inside(project,RESTORE).unlink()
+        current_state(project)
+        if profile is not None:atomic_json(profile,material_profile)
+        inside(project,RESTORE).unlink()
     except BaseException:
         recover_restore(project);raise
     return {'restored':str(point),'rescue':str(rescue),'state':state}

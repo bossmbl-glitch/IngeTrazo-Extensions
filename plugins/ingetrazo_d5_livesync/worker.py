@@ -16,8 +16,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "vendor"))
 from transport import read_json, write_json, windows_file_busy
 from schedule import RetryGate
-from layer_scope import compose
-from perf_diagnostics import PerfRecorder
+from layer_scope import compose, reconnect_key, reconnect_scope
+from perf_diagnostics import PerfRecorder, REAPPLY_REPORTS
 from motion_delta import DeltaRejected,PatchCache
 
 
@@ -75,13 +75,14 @@ def main(directory):
     importer = None
     lease = None
     project = Path(config.get("project_directory", directory)).resolve()
-    project.mkdir(parents=True, exist_ok=True)
+    if not config.get('shared_storage'):project.mkdir(parents=True, exist_ok=True)
     bridge_file = project / "bridge.blend"
     model_file = project / "model.igz"
     ack = 0
     adapter = None
     phase = "starting"
     baseline = None
+    saved = None
     material_optimization_backup = None
     last_metrics = {}
     backups=None;prepared=None;recovery_needed=False;confirmed_send=None
@@ -103,9 +104,17 @@ def main(directory):
         return data
     try:
         status("starting", "背景 Blender 正在載入官方 D5 LiveSync")
-        from project_store import ProjectLease, checkpoint, material_ids
+        from project_store import ProjectLease, LeaseLost, checkpoint, material_ids,shared_marker
+        if config.get('shared_storage'):
+            marker=shared_marker(project,required=True)
+            if marker['storage_id']!=config['shared_storage'].get('storage_id'):raise ValueError('共用橋接識別不同，已停止')
         lease = ProjectLease(project).acquire()
-        from bridge_backups import (bootstrap_state,create_point,prepare_checkpoint,
+        lease.assert_owned()
+        if config.get('shared_storage'):
+            from shared_health import check_project
+            status('starting','正在檢查共用模型與材質資料')
+            check_project(project,config['shared_storage']['storage_id'],lease=lease)
+        from bridge_backups import (bootstrap_state,create_point,digest,prepare_checkpoint,
                                     recover_checkpoint,recover_restore,recover_deletions,finish_checkpoint,file_stamp,VERSION)
         recover_deletions(project)
         recover_restore(project)
@@ -122,7 +131,66 @@ def main(directory):
             expected = config.get("project_id")
             if expected and bpy.context.scene.get("bridge_project_id") != expected:
                 raise RuntimeError("橋接檔的專案識別不一致，已停止以保護原關聯")
+        from material_recovery import (MaterialRecovery, PROFILE_MARKER, public_scene_confirmed,
+                                       recovery_configured)
+        from recovery_matching import RecoveryMismatch
+        from recovery_diagnostics import MATCH_FILE,match_report
+        legacy_evidence={}
+        allow_fallback = False
+        reapply_timing = {}
+        def report_recovery(stage,revision,**details):
+            report=match_report(stage,config.get('project_id'),revision,**details)
+            report['source_material_fallback_authorized']=allow_fallback
+            report['timing'] = dict(reapply_timing)
+            recorder.snapshot(MATCH_FILE,report)
+            if explicit_reapply and stage in ('confirmed','confirmed_with_warnings','blocked','send_failed'):
+                kind = 'confirmed' if stage.startswith('confirmed') else 'failed'
+                try:
+                    write_json(project / REAPPLY_REPORTS[kind],
+                               {**report, 'session_id': directory.name, 'bridge_version': VERSION})
+                except OSError as exc:
+                    recorder.event('reapply_report_write_failed',revision=revision,error=str(exc))
+        explicit_reapply = config.get("explicit_material_reapply") is True
+        recorder.event("d5_material_recovery_setup", explicit=explicit_reapply,
+                       configured=recovery_configured(project) if explicit_reapply else False)
+        source_override = config.get("material_recovery_source_override") if config.get("shared_storage") else None
+        load_started = time.perf_counter()
+        try:
+            recovery_materials = (MaterialRecovery.load(project, bpy.context.scene, required=True,
+                                                       source_override=source_override, extended_channels=True)
+                                  if explicit_reapply else None)
+        except (OSError,ValueError,RuntimeError) as exc:
+            report_recovery('blocked',None,message=str(exc),issues=getattr(exc,'issues',{}))
+            raise
+        if explicit_reapply:
+            reapply_timing['read_d5a_seconds'] = time.perf_counter()-load_started
+            recorder.event('d5a_materials_loaded',seconds=reapply_timing['read_d5a_seconds'])
+        if recovery_materials is not None:
+            from skp_material_names import CATALOG_FILE
+            recovery_materials.skp_catalog=read_json(directory/CATALOG_FILE,{})
+            allow_fallback = bool(getattr(recovery_materials, 'generic', False))
+            recovery_materials.allow_public_test = (config.get("public_recovery_test") is True
+                or (restored and public_scene_confirmed(bpy.context.scene, config.get("project_id"))))
+            recovery_materials.check_ready_to_send()
+            if recovery_materials.public:
+                recorder.event("d5_public_material_test", unreadable_textures=len(recovery_materials.unavailable_textures))
+            if config.get("compact_legacy_materials"):
+                raise RuntimeError("舊案材質還原需保留已配對材質，請先關閉整理舊版重複材質")
         adapter = D5Adapter(config["d5_path"], addon=addon)
+        adapter.material_recovery = recovery_materials
+        if not explicit_reapply and bpy.context.scene.get(PROFILE_MARKER):
+            # The model association is independent of the appearance archive.
+            from material_recovery import PROFILE_NAME, read_profile
+            source = bpy.context.scene.get('bridge_recovery_source_link')
+            if recovery_configured(project):
+                try:
+                    configured_source, archive_hash, _ = read_profile(project / PROFILE_NAME)
+                    if archive_hash == bpy.context.scene.get(PROFILE_MARKER):
+                        source = configured_source
+                except (OSError, ValueError):
+                    recorder.event('legacy_source_link_unavailable')
+            adapter.confirmed_recovery_source = str(source_override or source or '')
+            adapter.confirmed_recovery_directory = project / PROFILE_NAME
         adapter.recorder=recorder
         adapter.detailed_log=bool(config.get('detailed_log',False))
         adapter.incremental_enabled = bool(config.get("incremental_d5", False))
@@ -139,9 +207,6 @@ def main(directory):
             baseline = project / 'scope-cache' / baseline_name
             if not baseline.is_file():
                 raise RuntimeError('上次確認的圖層基準遺失；請還原 projects 完整備份，勿直接使用暫時不更新')
-            import hashlib
-            if hashlib.sha256(baseline.read_bytes()).hexdigest() != baseline_name[6:-4]:
-                raise RuntimeError('上次確認的圖層基準損壞，已停止同步')
             if not bpy.context.scene.get('bridge_has_receipt'):
                 raise RuntimeError('橋接檔沒有成功確認紀錄，請先保留檔案並選擇有效還原點')
             from layer_scope import Bundle,META
@@ -156,8 +221,11 @@ def main(directory):
             rebound=rebind_model_owners(bpy.data,saved,model_file)
             if rebound:recorder.event('transfer_ownership_rebound',properties=rebound)
         importer = IncrementalImporter()
+        importer.surface_recovery_key = (recovery_materials.surface_key if getattr(recovery_materials, 'generic', False)
+                                         else bpy.context.scene.get('bridge_recovery_surface_version'))
+        importer.keep_confirmed_recovery = not explicit_reapply
         from backup_service import BackupService
-        backups=BackupService(project)
+        backups=BackupService(project,lease=lease)
         from named_materials import MaterialConflict
         from schedule import RecoveryGate
         recovery=RecoveryGate();last_sdk_probe=0.
@@ -168,6 +236,7 @@ def main(directory):
         duplicate_cache={}
         patch_cache=PatchCache()
         while parent_alive(owner.get("parent_pid")):
+            lease.assert_owned()
             control = read_json(directory / "control.json", {})
             if control.get("stop"):
                 break
@@ -222,7 +291,7 @@ def main(directory):
                 busy_wait_seconds=time.perf_counter()-busy_started if busy_started is not None else 0.
                 busy_started=None
                 if prepared is not None and prepared[0]==revision:
-                    motion,local,visible,update_kind,scope,stats,started,composed_at,imported_at,duplicate_scan_seconds,initial_bridge_save_seconds,duplicate_report=prepared[1]
+                    motion,local,visible,update_kind,scope,stats,started,composed_at,imported_at,duplicate_scan_seconds,initial_bridge_save_seconds,duplicate_report,source_key,reused_scope=prepared[1]
                     recorder.event('prepared_revision_reused',revision=revision,attempt=retry.failures+1)
                 else:
                     motion=latest.get('kind')=='transforms'
@@ -237,6 +306,9 @@ def main(directory):
                     # Stable document path preserves importer object keys on reload;
                     # the source revision remains immutable until acknowledged.
                     pending = project / "model.igz.pending"
+                    source_key = None
+                    reused_scope = False
+                    material_report = {}
                     if visible:
                         if initial or not baseline:raise DeltaRejected('尚無顯示更新基準')
                         from visibility_delta import prepare
@@ -254,27 +326,59 @@ def main(directory):
                         from local_update import prepare_local
                         local_keys,local_stats=prepare_local(baseline,directory/filename,ack,pending,patch_cache)
                         scope={**last_metrics.get('layer_scope',{}),**local_stats}
-                    else:scope = compose(directory / filename, baseline, latest.get('layer_policy', {}), pending,
-                                    lights=latest.get('d5_lights', []),
-                                    light_layer_map=latest.get('d5_light_layers', {}),
-                                    known_light_ids=latest.get('d5_light_ids', []),
-                                    compact_legacy=bool(config.get('compact_legacy_materials',False)),stable_names=True)
+                    else:
+                        source = directory / filename
+                        compact = bool(config.get('compact_legacy_materials', False))
+                        decision = latest.get('sync_decision', {})
+                        scope = None
+                        if not compact:
+                            source_key = reconnect_key(
+                                source, latest, VERSION, bpy.app.version_string, adapter.version,
+                                str(recovery_materials.source) if explicit_reapply else
+                                getattr(adapter, 'confirmed_recovery_source', ''))
+                            if initial and restored and not explicit_reapply and decision.get('reason') == 'first_full_sync':
+                                scope = reconnect_scope(saved, source_key, baseline)
+                        if scope is not None:
+                            reused_scope = True
+                            shutil.copyfile(baseline, pending)
+                            recorder.event('confirmed_scope_reused', revision=revision)
+                            latest['sync_decision'] = {**decision, 'reason': 'confirmed_scope_reused'}
+                        else:
+                            scope = compose(source, baseline, latest.get('layer_policy', {}), pending,
+                                            lights=latest.get('d5_lights', []),
+                                            light_layer_map=latest.get('d5_light_layers', {}),
+                                            known_light_ids=latest.get('d5_light_ids', []),
+                                            compact_legacy=compact, stable_names=True,
+                                            material_report=material_report,stream_output=explicit_reapply)
+                    recorder.event('scope_composed', revision=revision, seconds=time.perf_counter()-started)
                     if baseline is not None and bridge_file.exists():
+                        backup_started = time.perf_counter()
                         reasons=[]
                         if not motion and not local and not visible:
+                            if recovery_materials is not None and not bpy.context.scene.get(PROFILE_MARKER):
+                                reasons.append("d5_material_recovery")
+                            if (importer.surface_recovery_key
+                                    and importer.surface_recovery_key != bpy.context.scene.get('bridge_recovery_surface_version')):
+                                reasons.append("d5_surface_recovery")
                             for field,reason in [('visibility_migrated','visibility_upgrade'),('named_material_migrated','named_identity_upgrade'),('material_identity_migrated','identity_migration'),('material_policy_changed','layer_policy_change')]:
                                 if scope.get(field):reasons.append(reason)
                         protected=backups.preserve(reasons)
-                        if protected:recorder.event('bridge_pair_preserved',revision=revision,path=protected,reasons=reasons)
+                        if protected:recorder.event('bridge_pair_preserved',revision=revision,path=protected,reasons=reasons,
+                                                    seconds=time.perf_counter()-backup_started)
                     if not motion and not visible:
                         recorder.snapshot('material-conflicts.json',{})
-                        from layer_scope import Bundle
-                        report_bundle=Bundle(pending)
-                        try:recorder.snapshot('named-materials-latest.json',{'revision':revision,'confirmed':False,'materials':report_bundle.data.get('_bridge_layer_scope',{}).get('named_materials_v1',{}),'source_changes':scope.get('named_material_changes',[])})
-                        finally:report_bundle.close()
+                        if 'materials' not in material_report:
+                            from layer_scope import Bundle
+                            report_bundle=Bundle(pending)
+                            try:
+                                material_report['materials'] = report_bundle.data.get('_bridge_layer_scope',{}).get('named_materials_v1',{})
+                            finally:
+                                report_bundle.close()
+                        recorder.snapshot('named-materials-latest.json',{'revision':revision,'confirmed':False,
+                                          **material_report,'source_changes':scope.get('named_material_changes',[])})
                     composed_at = time.perf_counter()
                     status('updating_visibility' if visible else 'transforming' if motion else 'updating_local' if local else 'importing',
-                           f'正在套用第 {revision} 版圖層顯示' if visible else f'Blender 正在套用第 {revision} 版位置更新' if motion else f'Blender 正在局部更新第 {revision} 版群組／材質' if local else f"Blender 正在匯入第 {revision} 版模型",processing_revision=revision)
+                           f'正在套用第 {revision} 版圖層顯示' if visible else f'Blender 正在套用第 {revision} 版位置更新' if motion else f'Blender 正在局部更新第 {revision} 版群組／材質' if local else '已核對本案來源，沿用上次確認的橋接模型' if reused_scope else f"Blender 正在匯入第 {revision} 版模型",processing_revision=revision)
                     # This worker owns its imported collections. Reset visibility so
                     # a previously hidden IngeTrazo tag can become visible again.
                     if visible:
@@ -291,6 +395,12 @@ def main(directory):
                         from local_importer import load_local
                         os.replace(pending,model_file)
                         stats=load_local(importer,bpy.context,str(model_file),local_keys,patch_cache.document)
+                    elif reused_scope:
+                        os.replace(pending, model_file)
+                        stats = {**saved['reconnect_snapshot'].get('model_counts', {}),
+                                 'importer_skipped': True, 'confirmed_scope_reused': True,
+                                 'meshes_built': 0, 'blocks_decoded': 0,
+                                 'parse_seconds': 0., 'build_seconds': 0.}
                     else:
                         os.replace(pending,model_file)
                         for collection in bpy.data.collections:
@@ -299,6 +409,46 @@ def main(directory):
                                 collection.hide_render = False
                         stats = importer.load(bpy.context, str(model_file))
                     bpy.context.view_layer.update()
+                    if recovery_materials is not None and not motion and not visible:
+                        if getattr(recovery_materials,'generic',False):
+                            legacy_evidence={}
+                            report_recovery('checking',revision)
+                            if config.get('skp_catalog_pending') and not recovery_materials.skp_catalog:
+                                wait_started = time.monotonic()
+                                status('importing','IGZ 已準備好，正在等原 SKP 面索引完成',
+                                       processing_revision=revision,recovery_stage='materials')
+                                while not recovery_materials.skp_catalog:
+                                    lease.assert_owned()
+                                    if read_json(directory/'control.json',{}).get('stop') or not parent_alive(owner.get('parent_pid')):
+                                        raise RuntimeError('已停止舊案材質移轉')
+                                    if time.monotonic() - wait_started > 1800:
+                                        raise RuntimeError('原 SKP 面索引未產生，請查看原檔讀取診斷')
+                                    time.sleep(.25)
+                                    recovery_materials.skp_catalog = read_json(directory/CATALOG_FILE,{})
+                                reapply_timing['remaining_skp_wait_seconds'] = time.monotonic()-wait_started
+                            if source_key:
+                                recovery_materials.surface_resume = (project/'material-face-resume.sqlite3',source_key)
+                            recovery_started = time.perf_counter()
+                            status('importing', '正在建立原 SKP 與 D5A 的面索引',
+                                   processing_revision=revision, recovery_stage='materials')
+                            def surface_progress(checked, total):
+                                lease.assert_owned()
+                                status('importing', f'正在核對同位置的材質，已檢查 {checked:,}／{total:,} 個三角面',
+                                       processing_revision=revision, recovery_triangles_checked=checked,
+                                       recovery_triangles_total=total, recovery_stage='materials')
+                            recovery_materials.surface_progress = surface_progress
+                        stats["recovered_d5_materials"] = recovery_materials.apply(bpy, model_file)
+                        if getattr(recovery_materials,'generic',False):
+                            reapply_timing['surface_match_seconds'] = time.perf_counter()-recovery_started
+                            recorder.event('surface_recovery_prepared', revision=revision, seconds=reapply_timing['surface_match_seconds'])
+                            legacy_evidence={'matched':recovery_materials.matched_materials,
+                                             'evidence':getattr(recovery_materials,'match_evidence',{}),
+                                             'issues':recovery_materials.migration_issues}
+                            report_recovery('matched_with_warnings' if legacy_evidence['issues'] else 'matched',revision,**legacy_evidence)
+                        else:
+                            legacy_evidence={'matched':{name:name for name in stats['recovered_d5_materials']}}
+                        recorder.event("d5_material_recovery_applied", revision=revision, materials=stats["recovered_d5_materials"])
+                        bpy.context.view_layer.update()
                     imported_at = time.perf_counter()
                     duplicate_started=time.perf_counter()
                     if motion or visible:
@@ -322,10 +472,14 @@ def main(directory):
                         bpy.ops.wm.save_as_mainfile(filepath=str(bridge_file), check_existing=False,
                                                    compress=False)
                     initial_bridge_save_seconds=time.perf_counter()-initial_save_started
-                    prepared=(revision,(motion,local,visible,update_kind,scope,stats,started,composed_at,imported_at,duplicate_scan_seconds,initial_bridge_save_seconds,duplicate_report))
-                status("connecting" if initial else "sending",
-                       "官方 Sync 正在處理模型／材質並連接 D5；首次請選原專案與材質繼承" if initial
-                       else f"官方 D5 Sync 正在傳送第 {revision} 版", processing_revision=revision)
+                    prepared=(revision,(motion,local,visible,update_kind,scope,stats,started,composed_at,imported_at,duplicate_scan_seconds,initial_bridge_save_seconds,duplicate_report,source_key,reused_scope))
+                if initial:
+                    message = ("正在連接 D5。若 D5 詢問要替換哪個模型，請選之前從 SketchUp 匯入的既有模型。"
+                               if recovery_materials is not None
+                               else "官方 Sync 正在處理模型／材質並連接 D5；首次請選原專案與材質繼承")
+                    status("connecting", message, processing_revision=revision)
+                else:
+                    status("sending", f"官方 D5 Sync 正在傳送第 {revision} 版", processing_revision=revision)
                 adapter.perf_context={'revision':revision,'attempt':retry.failures+1,'update_kind':update_kind,
                                       'sync_decision':latest.get('sync_decision',{}),
                                       'source_payload_bytes':latest.get('bytes')}
@@ -334,20 +488,31 @@ def main(directory):
                     _,receipt,sent_at,send_started=confirmed_send
                     recorder.event('sdk_receipt_reused',revision=revision,reason='checkpoint_retry_only')
                 else:
+                    lease.assert_owned()
                     receipt = adapter.send(initial=initial, lights=scope['d5_lights'],light_ids=scope['d5_light_ids'],force_full=latest.get('sync_decision',{}).get('reason')=='requested_full_update')
                     sent_at = time.perf_counter()
                     confirmed_send=(revision,receipt,sent_at,send_started)
+                if getattr(recovery_materials, 'generic', False) and not motion and not visible:
+                    legacy_evidence = {'matched': recovery_materials.matched_materials,
+                                       'evidence': recovery_materials.match_evidence,
+                                       'issues': recovery_materials.migration_issues}
+                    stats['recovered_d5_materials'] = sorted(recovery_materials.matched_materials)
                 status('checkpointing','正在保存本輪同步識別',processing_revision=revision)
+                if explicit_reapply:
+                    bpy.context.scene['bridge_recovery_source_link'] = str(recovery_materials.source)
                 bpy.context.scene['bridge_has_receipt'] = True
                 # SDK-generated IDs exist only after send. Persist them now, not
                 # just in the pre-send file used by the old bridge.
                 # The .blend pointer and immutable complete IGZ are one
                 # recoverable checkpoint. Unconfirmed snapshots never become
                 # the next hold baseline, including after process restart.
-                import hashlib
                 scope_directory = project / 'scope-cache'
                 scope_directory.mkdir(exist_ok=True)
-                confirmed_name = 'scope-' + hashlib.sha256(model_file.read_bytes()).hexdigest() + '.igz'
+                if reused_scope:
+                    confirmed_name = baseline.name
+                else:
+                    confirmed_hash = patch_cache.sha256 if motion and patch_cache.sha256 else digest(model_file)
+                    confirmed_name = 'scope-' + confirmed_hash + '.igz'
                 confirmed_path = scope_directory / confirmed_name
                 if not confirmed_path.exists():
                     confirmed_temp = scope_directory / (confirmed_name + '.pending')
@@ -358,13 +523,29 @@ def main(directory):
                 checkpoint_metadata={'plugin_version':VERSION,'blender_version':bpy.app.version_string,
                     'sdk_version':list(adapter.version),'revision':revision,'session_id':directory.name,
                     'layer_policy':scope.get('layer_policy',{})}
+                if source_key:
+                    checkpoint_metadata['reconnect_snapshot'] = {
+                        'key': source_key,
+                        'model_counts': {k: stats[k] for k in ('objects','faces','components') if k in stats},
+                        'scope': {k: v for k, v in scope.items()
+                                  if k not in ('compose_detail','named_material_changes',
+                                               'visibility_migrated','named_material_migrated',
+                                               'material_identity_migrated','material_policy_changed')},
+                    }
+                if (recovery_materials is not None and recovery_materials.public
+                        and public_scene_confirmed(bpy.context.scene, config.get('project_id'), confirmed_name)):
+                    checkpoint_metadata['public_recovery_sha256'] = recovery_materials.archive_sha256
                 checkpoint_prepared={}
                 def prepare_saved(pending_blend):
                     checkpoint_prepared['state']=prepare_checkpoint(project,confirmed_path,checkpoint_metadata,pending_blend)
                     checkpoint_prepared['stamp']=file_stamp(pending_blend)
                 with backups.guard:
+                    lease.assert_owned()
                     checkpoint(bpy,bridge_file,before_install=prepare_saved)
                     finish_checkpoint(project,checkpoint_prepared['state'],checkpoint_prepared['stamp'])
+                if recovery_materials is not None and not motion and not visible:
+                    reapply_timing['d5_send_seconds'] = sent_at-send_started
+                    report_recovery('confirmed_with_warnings' if legacy_evidence.get('issues') else 'confirmed',revision,**legacy_evidence)
                 previous_baseline = baseline
                 baseline = confirmed_path
                 backups.tick()
@@ -415,6 +596,8 @@ def main(directory):
                 if performance:
                     performance['revision_confirmed']=True
                     performance['worker_timing']={key:metrics.get(key) for key in ('export_seconds','scope_compose_seconds','blender_import_seconds','duplicate_scan_seconds','initial_bridge_save_seconds','send_seconds','checkpoint_seconds','snapshot_to_send_seconds','d5_busy_wait_seconds')}
+                    performance['compose_detail'] = scope.get('compose_detail', {})
+                    performance['confirmed_scope_reused'] = reused_scope
                     performance['duplicate_models']=duplicate_report.get('summary',{})
                     performance['diagnostics_errors']=list(recorder.errors)
                     recorder.snapshot('performance-latest.json',performance)
@@ -423,24 +606,46 @@ def main(directory):
                                snapshot_to_send_seconds=metrics['snapshot_to_send_seconds'])
                 last_metrics = metrics
                 ack = revision;prepared=None;confirmed_send=None
-                status("sent", (f"第 {revision} 版與既有顯示相同，已確認追蹤基準" if receipt.get("sync_mode")=="lights_or_unchanged" else f"第 {revision} 版已由官方 Sync 成功傳送到 D5"), **metrics)
+                message=(f"第 {revision} 版與既有顯示相同，已確認追蹤基準" if receipt.get("sync_mode")=="lights_or_unchanged" else f"第 {revision} 版已由官方 Sync 成功傳送到 D5")
+                if legacy_evidence.get('issues'):
+                    metrics['legacy_material_warning_count']=len(legacy_evidence['issues'])
+                    message+='，未還原的面已使用 IGZ 來源材質。'
+                if explicit_reapply:
+                    status("reapply_complete", "D5A 材質重新套用完成。"+message, **metrics)
+                    return
+                status("sent",message,**metrics)
                 last_heartbeat = time.monotonic()
+            except LeaseLost:
+                raise
+            except RecoveryMismatch as exc:
+                report_recovery('blocked',revision,matched=exc.matched,issues=exc.issues,evidence=exc.evidence)
+                raise
             except MaterialConflict as exc:
+                if explicit_reapply:
+                    raise
                 retry.failures=4;prepared=None
                 recorder.snapshot('material-conflicts.json',{'name':exc.material_name,'reason':exc.reason,'suggestion':exc.material_name+'－新版'})
                 status('material_conflict',str(exc),processing_revision=revision)
             except DeltaRejected as exc:
+                if explicit_reapply:
+                    raise
                 retry.failures=4
                 recorder.event('fast_update_rejected',revision=revision,error=str(exc))
                 status('need_full','快速更新條件不符，正在改用完整同步：'+str(exc),processing_revision=revision)
             except Exception as exc:
                 traceback.print_exc()
+                if recovery_materials is not None:
+                    sent_or_confirming=phase in ('sending','connecting','checkpointing')
+                    report_recovery('send_failed' if sent_or_confirming else 'blocked',revision,
+                                    message=str(exc),**legacy_evidence)
                 failed_performance=dict(getattr(adapter,'last_performance',{}))
                 if failed_performance.get('revision')!=revision or failed_performance.get('attempt')!=retry.failures+1:
                     failed_performance={'revision':revision,'attempt':retry.failures+1,'success':False}
                 failed_performance.update(revision_confirmed=False,worker_error=str(exc),failed_phase=phase)
                 recorder.snapshot('performance-latest.json',failed_performance)
                 recorder.event('revision_failed',revision=revision,attempt=retry.failures+1,phase=phase,error=str(exc))
+                if explicit_reapply and (confirmed_send is None or retry.failures >= 3):
+                    raise RuntimeError('D5A 重新套用未完成。請由「重新套用 D5A 材質」重新執行。'+str(exc)) from exc
                 if phase in ('sending','connecting'):
                     recovery_needed=True;recovery.reset()
                 retry.failed(time.monotonic())

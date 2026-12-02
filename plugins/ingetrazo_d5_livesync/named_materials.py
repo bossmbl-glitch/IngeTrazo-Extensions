@@ -8,6 +8,12 @@ class MaterialConflict(ValueError):
         self.material_name=name;self.reason=reason
         super().__init__(f'材質「{name}」：{reason}。請先在 IngeTrazo 另建不同名稱；尚未傳送，不會自動合併舊材質。')
 
+def actual_name(target, record):
+    opacity = record['visual'].get('opacity')
+    suffix = f' {int(float(opacity)*100)}%' if opacity is not None and float(opacity) < 1 else ''
+    return (target + suffix)[:63]
+
+
 def visual(attrs):return {k:copy.deepcopy(attrs[k]) for k in ('color','opacity','texture') if k in attrs}
 
 class NamedMaterials:
@@ -17,6 +23,8 @@ class NamedMaterials:
         stored=meta.get(KEY,{})
         if not isinstance(stored,dict):raise ValueError('名稱材質對應表損壞')
         self.entries=copy.deepcopy(stored);self.references={};self.old_registry={}
+        self.target_owners = {}
+        self.actual_targets = {}
         if previous:
             try:from .layer_scope import material_attribute_maps
             except ImportError:from layer_scope import material_attribute_maps
@@ -35,17 +43,25 @@ class NamedMaterials:
                     record['visual']=composer.convert(record['visual'],previous,False)
                     record['definition']=composer.convert(record.get('definition',{'name':target}),previous,False)
 
+                self.index_target(name, target, record)
+
+    def index_target(self, name, target, record):
+        self.target_owners.setdefault(target, set()).add(name)
+        self.actual_targets.setdefault(actual_name(target, record), set()).add(target)
+
     def resolve(self,out,original,bundle):
         name=original.get('mat')
         if not isinstance(name,str) or not name:return False
         if name.startswith('_scope_'):raise MaterialConflict(name,'來源使用橋接保留前綴，請改用一般材質名稱')
         c=self.composer;fingerprint=c.material_info(original,bundle)[0]
         entry=self.entries.setdefault(name,{'targets':{},'fingerprints':{}})
-        targets=entry['targets'];existing=c.bindings.get(c.material_scope,{}).get(fingerprint,set())
+        targets=entry['targets'];scope_bindings=c.bindings.get(c.material_scope,{})
+        existing=scope_bindings.get(fingerprint,set())
         existing={n for n in existing if isinstance(n,str)}
         scoped=entry.setdefault('scopes',{}).get(c.material_scope,[])
-        old_aliases={n for values in c.bindings.get(c.material_scope,{}).values() for n in values if isinstance(n,str) and n.startswith('_scope_')}
-        if not existing and not scoped and old_aliases and name in self.old_registry:
+        if (not existing and not scoped and name in self.old_registry
+                and any(isinstance(n,str) and n.startswith('_scope_')
+                        for values in scope_bindings.values() for n in values)):
             raise MaterialConflict(name,'舊分支的外觀已改變，請先核對原材質後再建立新名稱')
         if len(existing)>1:raise MaterialConflict(name,'同一來源有多個舊識別')
         if len(existing)==1:target=next(iter(existing))
@@ -62,17 +78,13 @@ class NamedMaterials:
             definition=copy.deepcopy(self.old_registry.get(target,c.source_registry(bundle).get(name,{})))
             definition['name']=target
             targets[target]={'visual':reference,'definition':definition}
+            self.index_target(name, target, targets[target])
         entry['scopes'][c.material_scope]=sorted(set(scoped)|{target})
         record=targets[target]
-        def actual(t,r):
-            opacity=r['visual'].get('opacity')
-            suffix=f' {int(float(opacity)*100)}%' if opacity is not None and float(opacity)<1 else ''
-            return (t+suffix)[:63]
-        for other,other_entry in self.entries.items():
-            for other_target,other_record in other_entry['targets'].items():
-                if other_target!=target and actual(other_target,other_record)==actual(target,record):
-                    raise MaterialConflict(name,'名稱截短後與另一份材質相同，無法安全建立關聯')
-                if other!=name and other_target==target:raise MaterialConflict(name,'此內部名稱已屬於另一份來源材質')
+        if self.actual_targets[actual_name(target, record)] - {target}:
+            raise MaterialConflict(name,'名稱截短後與另一份材質相同，無法安全建立關聯')
+        if self.target_owners[target] - {name}:
+            raise MaterialConflict(name,'此內部名稱已屬於另一份來源材質')
         previous_fingerprint=entry.setdefault('fingerprints',{}).get(c.material_scope)
         if previous_fingerprint is not None and previous_fingerprint!=fingerprint:self.changed.add(name)
         entry['fingerprints'][c.material_scope]=fingerprint

@@ -15,13 +15,20 @@ class SyncStatusDialog(QDialog):
         # A parented Tool window stays above its owner even without TopHint.
         super().__init__(None,Qt.WindowType.Window|Qt.WindowType.WindowTitleHint|Qt.WindowType.WindowSystemMenuHint|Qt.WindowType.WindowMinMaxButtonsHint|Qt.WindowType.WindowCloseButtonHint)
         panel.destroyed.connect(self.deleteLater)
-        self.panel=panel;self.setWindowTitle('D5 同步狀態');self.setModal(False);self.resize(440,315)
+        self.panel=panel;self.setWindowTitle('D5 同步狀態');self.setModal(False);self.resize(455,385)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating,True)
         layout=QVBoxLayout(self);layout.setContentsMargins(18,16,18,14);layout.setSpacing(10)
         heading=QHBoxLayout();self.symbol=QLabel();self.symbol.setFixedWidth(38);heading.addWidget(self.symbol)
         self.title=QLabel('尚未啟動');font=self.title.font();font.setPointSize(21);font.setBold(True);self.title.setFont(font);heading.addWidget(self.title,1);layout.addLayout(heading)
         self.detail=QLabel();self.detail.setWordWrap(True);self.detail.setTextFormat(Qt.TextFormat.PlainText);layout.addWidget(self.detail)
-        self.bar=QProgressBar();self.bar.setTextVisible(False);self.bar.setFixedHeight(8);layout.addWidget(self.bar)
+        self.bar=QProgressBar()
+        self.bar.setAccessibleName('目前階段進度')
+        self.bar.setFixedHeight(24)
+        layout.addWidget(self.bar)
+        self.stage_list = QLabel()
+        self.stage_list.setTextFormat(Qt.TextFormat.PlainText)
+        self.stage_list.setWordWrap(True)
+        layout.addWidget(self.stage_list)
         self.elapsed=QLabel('已用時間　00:00');self.revision=QLabel('目前版本　—');layout.addWidget(self.elapsed);layout.addWidget(self.revision)
         self.note=QLabel();self.note.setWordWrap(True);self.note.setTextFormat(Qt.TextFormat.PlainText);self.note.setMinimumHeight(38);layout.addWidget(self.note)
         row=QHBoxLayout();layout.addLayout(row)
@@ -39,9 +46,28 @@ class SyncStatusDialog(QDialog):
         self.detail.setText(card['detail']);self.note.setText(card['note'])
         self.note.setStyleSheet('background:#f1f5fa; color:#33465b; border-radius:4px; padding:8px')
         self.elapsed.setText('已用時間　'+card['elapsed']);self.revision.setText('目前版本　第 '+str(card['revision'])+' 版' if card['revision'] else '目前版本　—')
-        if card['busy']:self.bar.setRange(0,0)
-        else:self.bar.setRange(0,1);self.bar.setValue(1 if kind=='success' else 0)
-        self.bar.setStyleSheet('QProgressBar {border:0;background:#e0e5eb;border-radius:4px;} QProgressBar::chunk {background:'+color+';border-radius:4px;}')
+        progress = card.get('progress')
+        self.bar.setTextVisible(progress is not None)
+        if progress:
+            checked, total = progress
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(1000 * checked // total)
+            self.bar.setFormat(f'材質核對　{100 * checked / total:.1f}%')
+        elif card['busy']:
+            self.bar.setRange(0, 0)
+        else:
+            self.bar.setRange(0, 1)
+            self.bar.setValue(int(card.get('receipt', False)))
+        bar_color = '#8ebcf0' if progress else color
+        self.bar.setStyleSheet('QProgressBar {text-align:center;border:0;background:#e0e5eb;color:#17243b;border-radius:4px;} '
+                               'QProgressBar::chunk {background:'+bar_color+';border-radius:4px;}')
+        stages = ('準備並匯入模型', '核對材質位置', '送出模型與材質', '確認 D5 接收')
+        current = card.get('step', 0)
+        self.stage_list.setVisible(bool(current))
+        self.stage_list.setText('\n'.join(
+            f'{title}　' + ('已完成' if card.get('receipt') or i < current else
+                           '進行中' if i == current and card['busy'] else '等待中')
+            for i, title in enumerate(stages, 1)))
         self.pause.setText('繼續後續更新' if card['paused'] else '暫停後續更新')
 
 
@@ -85,8 +111,10 @@ class SyncStatusMonitor(QObject):
         else:
             self.last_session=None;self.last_worker_state={}
         alive=bool(p.process and p.process.poll() is None)
+        catalog_task = getattr(p, 'skp_catalog_task', None)
         self.last_card=self.model.view(time.monotonic(),state=state,session_revision=session.revision if session else 0,
             checking=p.checking,exporting=p.exporting,running=p.running,alive=alive,
             paused=p.schedule.paused,dirty=p.schedule.dirty,manual=p.schedule.manual,
-            cancelled=p.cancelled,log_token=log_token)
+            cancelled=p.cancelled,log_token=log_token,
+            skp_reading=bool(p.checking and catalog_task and catalog_task.isRunning()))
         self.dialog.render(self.last_card)

@@ -2,7 +2,8 @@
 """Durable immutable captures, background verified backups, no bpy calls."""
 import datetime as dt
 import os
-from pathlib import Path
+try:from .fs_paths import Path
+except ImportError:from fs_paths import Path
 import queue
 import shutil
 import threading
@@ -33,7 +34,8 @@ def capture(project,folder):
 
 
 class BackupService:
-    def __init__(self,project,auto_schedule=True):
+    def __init__(self,project,auto_schedule=True,lease=None):
+        self.lease=lease
         self.project=Path(project).resolve();self.root=b.inside(project,JOBS);self.root.mkdir(exist_ok=True)
         self.queue=queue.Queue();self.stop_event=threading.Event();self.last_at=None;self.last_slot=None
         self.pending=False;self.error='';self.retry_after=0.;self.completed={};self.enqueued=set();self.lock=threading.Lock();self.guard=threading.RLock()
@@ -53,7 +55,9 @@ class BackupService:
                 slot=request.get('slot')
                 if slot is not None:self.requested_slot=max(slot,self.requested_slot if self.requested_slot is not None else slot)
             except (OSError,ValueError,KeyError,TypeError):pass
+        self.replica_event=threading.Event();self.replica_event.set()
         self.thread=threading.Thread(target=self._run,name='D5 bridge backups',daemon=True);self.thread.start()
+        self.replica_thread=threading.Thread(target=self._replicate,name='D5 second backup',daemon=True);self.replica_thread.start()
         self.scheduler=None
         if auto_schedule:
             self.scheduler=threading.Thread(target=self._schedule,name='D5 backup timer',daemon=True);self.scheduler.start()
@@ -67,6 +71,7 @@ class BackupService:
         stage=job.with_name(job.name+'.pending')
         event=threading.Event();result={}
         with self.guard:
+            if self.lease:self.lease.assert_owned()
             capture(self.project,stage)
             b.atomic_json(stage/'request.json',{'reasons':list(reasons),'pinned':pinned,
                 'created_at':now.isoformat(),'slot':slot,'request_id':job.name})
@@ -120,6 +125,7 @@ class BackupService:
             except queue.Empty:continue
             self.pending=True;self.error='';result={}
             try:
+                if self.lease:self.lease.assert_owned()
                 self._status();request=b.read_json(job/'request.json')
                 when=dt.datetime.fromisoformat(request['created_at']);slot=request.get('slot')
                 point=b.create_point(self.project,request['reasons'],pinned=request['pinned'],now=when,
@@ -127,6 +133,8 @@ class BackupService:
                 self.last_at=when
                 if slot is not None:self.last_slot=slot
                 result['point']=str(point)
+                self.replica_event.set()
+                if self.lease:self.lease.assert_owned()
                 b.prune_points(self.project);b.collect_unreferenced(self.project)
                 shutil.rmtree(job)
                 self._status(last_point=str(point),last_revision=b.read_json(point/b.STATE).get('revision'))
@@ -152,10 +160,33 @@ class BackupService:
                 if not folder.name.endswith('.pending') and folder.name not in self.enqueued and (folder/'request.json').is_file():
                     self.enqueued.add(folder.name);self.queue.put(folder)
 
+    def _replicate(self):
+        try:from .backup_replica import copy_pending,STATUS
+        except ImportError:from backup_replica import copy_pending,STATUS
+        b.background_io(True)
+        b.cancel_io(self.stop_event.is_set)
+        next_try=0.
+        while not self.stop_event.wait(.2):
+            if not self.replica_event.is_set() and time.monotonic()<next_try:continue
+            self.replica_event.clear();next_try=time.monotonic()+30.
+            try:copy_pending(self.project,own_lease=False,lease=self.lease)
+            except InterruptedError:return
+            except Exception as exc:
+                try:b.atomic_json(self.project/STATUS,{'error':str(exc),'updated_at':time.time()})
+                except OSError:pass
+
     def close(self):
         # No UI/SDK waits for large copies on shutdown; durable jobs replay on
         # the next worker start if process termination interrupts the thread.
         self.stop_event.set()
+        self.replica_thread.join()
+        if self.lease and self.lease.shared:
+            # Never release a shared writer lease while its copy/prune thread
+            # can still mutate the server. Forced process death leaves the
+            # durable shared sentinel for explicit inspection.
+            if self.scheduler:self.scheduler.join()
+            self.thread.join()
+            return
         if self.scheduler:self.scheduler.join(timeout=.3)
         self.thread.join(timeout=.3)
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json,os,time,zipfile
 from pathlib import Path
 
+REAPPLY_REPORTS = {'confirmed': 'reapply-last-confirmed.json',
+                   'failed': 'reapply-last-failed.json'}
 
 class PerfRecorder:
     def __init__(self,directory,max_bytes=2*1024*1024,backups=2,journal='sync-events.jsonl'):
@@ -30,7 +32,7 @@ class PerfRecorder:
         except Exception as exc:return self._failure(exc)
 
     def snapshot(self,name,data):
-        if name not in ('performance-latest.json','material-audit-latest.json','duplicate-models-latest.json','sync-decision-latest.json','named-materials-latest.json','material-conflicts.json'):raise ValueError('Unknown diagnostic file')
+        if name not in ('performance-latest.json','material-audit-latest.json','duplicate-models-latest.json','sync-decision-latest.json','named-materials-latest.json','material-conflicts.json','legacy-material-match.json'):raise ValueError('Unknown diagnostic file')
         path=self.directory/name;pending=path.with_suffix('.pending')
         try:
             pending.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -46,7 +48,7 @@ def read_json_safe(path):
     except (OSError,ValueError):return {}
 
 
-REASONS={'certified_layer_visibility':'已確認只有圖層顯示變動，不重建模型','first_full_sync':'本次連線首次完整同步','requested_full_update':'手動要求完整更新',
+REASONS={'confirmed_scope_reused':'來源快照與上次確認資料一致，重用已確認的模型','certified_layer_visibility':'已確認只有圖層顯示變動，不重建模型','first_full_sync':'本次連線首次完整同步','requested_full_update':'手動要求完整更新',
          'command_history_overflow':'近期命令追蹤超過保留上限，需重新建立完整基準',
          'unsupported_history':'目前主程式命令介面無法安全追蹤','mesh_serial_unavailable':'網格缺少可追蹤的修改序號',
          'host_lights_require_full_update':'場景含橋接自建光源，使用完整同步','host_light_proxy_requires_full_update':'場景含光源代理，使用完整同步',
@@ -108,7 +110,7 @@ def performance_text(performance):
     def seconds(name):
         value=timing.get(name)
         return f'{value:.3f} 秒' if isinstance(value,(int,float)) else '未量測'
-    rows=['同步效能摘要','版本：0.9.11',
+    rows=['同步效能摘要','版本：0.9.12',
           '提交版本：'+str(performance.get('revision','—')),
           '本次嘗試：'+str(performance.get('attempt','—')),
           '類型：'+('本次背景程序首次傳送' if performance.get('initial_connection') else '後續更新'),
@@ -131,6 +133,14 @@ def performance_text(performance):
                       ('重複模型辨識','duplicate_scan_seconds'),('首次橋接預存','initial_bridge_save_seconds'),
                       ('橋接保存','checkpoint_seconds'),('預先等待D5忙碌','d5_busy_wait_seconds')]:
         value=worker.get(key)
+        if isinstance(value,(int,float)):rows.append(label+f'：{value:.3f} 秒')
+    if performance.get('confirmed_scope_reused'):
+        rows.append('重連已沿用上次確認的模型及材質槽')
+    compose=performance.get('compose_detail',{})
+    for label,key in [('讀取快照','read_snapshots_seconds'),('選擇圖層','select_layers_seconds'),
+                      ('準備材質對應','prepare_materials_seconds'),('組合快照','assemble_snapshot_seconds'),
+                      ('寫入快照','write_snapshot_seconds')]:
+        value=compose.get(key)
         if isinstance(value,(int,float)):rows.append(label+f'：{value:.3f} 秒')
     if isinstance(worker.get('export_seconds'),(int,float)) and isinstance(worker.get('snapshot_to_send_seconds'),(int,float)):
         rows.append(f"匯出至確認約：{worker['export_seconds']+worker['snapshot_to_send_seconds']:.3f} 秒（含等待與檢查）")
@@ -155,7 +165,7 @@ def performance_text(performance):
     return '\n'.join(rows)+'\n'
 
 
-def export_bundle(directory,target,diagnostics):
+def export_bundle(directory,target,diagnostics,*,recovery_setup=None,project=None):
     """Allowlisted reports only. Never traverses project/model/texture folders."""
     directory=Path(directory) if directory else None;target=Path(target)
     pending=target.with_name(target.name+'.pending');entries={};skipped=[]
@@ -174,6 +184,22 @@ def export_bundle(directory,target,diagnostics):
                     size=f.seek(0,2);start=max(0,size-2*1024*1024);f.seek(start);data=f.read()
                 if start:data=data.split(b'\n',1)[-1]
                 entries['worker-tail.log' if name=='worker.log' else 'timings-tail.jsonl']=data
+    if __package__:from .recovery_diagnostics import SETUP_FILE,MATCH_FILE,TEXT_FILE,report_text
+    else:from recovery_diagnostics import SETUP_FILE,MATCH_FILE,TEXT_FILE,report_text
+    match=read_json_safe(directory/MATCH_FILE) if directory and (directory/MATCH_FILE).is_file() and (directory/MATCH_FILE).stat().st_size<=8*1024*1024 else {}
+    setup=recovery_setup or {}
+    if setup.get('at',0)>match.get('at',0):match={}
+    if setup:entries[SETUP_FILE]=json.dumps(setup,ensure_ascii=False,indent=2).encode('utf-8')
+    if match:entries[MATCH_FILE]=json.dumps(match,ensure_ascii=False,indent=2).encode('utf-8')
+    if project:
+        for name in REAPPLY_REPORTS.values():
+            path=Path(project)/name
+            try:
+                if path.stat().st_size<=8*1024*1024:
+                    entries[name]=path.read_bytes()
+            except OSError:
+                pass
+    if setup or match:entries[TEXT_FILE]=report_text(setup,match).encode('utf-8-sig')
     entries['diagnostics.json']=diagnostics.encode('utf-8')
     entries['效能摘要.txt']=performance_text(read_json_safe(directory/'performance-latest.json') if directory else {}).encode('utf-8-sig')
     decision=read_json_safe(directory/'sync-decision-latest.json') if directory else {}
