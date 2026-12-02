@@ -1,0 +1,419 @@
+{
+  "version": "0.9.12",
+  "formal_release": true,
+  "previous_formal_release": "0.9.11",
+  "source_candidate": "0.9.12-rc.2",
+  "source_candidate_sha256": "1f03013d26c3c823914c937a1269ea6709591589ef374b21a7019abb26f2d9b8",
+  "verification": {
+    "linux_unit_tests_passed": 244,
+    "windows_d5_candidate_acceptance": false,
+    "windows_d5_prior_trial_ordinary_sync": true
+  },
+  "files": {
+    "00_安裝與回復.txt": {
+      "source": "04_D5LiveSync/releases/0.9.12/00_安裝與回復.txt",
+      "bytes": 1726,
+      "sha256": "e802277ccd5fdffb2a9cf01c0d6dc981c0293684e66a6758ae37d45cb50a2606"
+    },
+    "RELEASE_NOTES.md": {
+      "source": "04_D5LiveSync/releases/0.9.12/RELEASE_NOTES.md",
+      "bytes": 3059,
+      "sha256": "cc5f2b83c5dc4e3e1e2048c6d69753fc287b359fe83a3d7816e616d886622a0c"
+    },
+    "ingetrazo_d5_livesync/CHANGELOG.md": {
+      "source": "plugins/ingetrazo_d5_livesync/CHANGELOG.md",
+      "bytes": 34654,
+      "sha256": "b7ab944ce7cc4489911eb271ee50f12812be2b7f4782c1b232df15811b75dff0"
+    },
+    "ingetrazo_d5_livesync/LICENSE.txt": {
+      "source": "plugins/ingetrazo_d5_livesync/LICENSE.txt",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    "ingetrazo_d5_livesync/THIRD_PARTY.txt": {
+      "source": "plugins/ingetrazo_d5_livesync/THIRD_PARTY.txt",
+      "bytes": 1690,
+      "sha256": "05f199c51c8a286a1319913dd70db08b60e4ca2c50e719a0bc2d5913d9662244"
+    },
+    "ingetrazo_d5_livesync/__init__.py": {
+      "source": "plugins/ingetrazo_d5_livesync/__init__.py",
+      "bytes": 5590,
+      "sha256": "73669a12269ea334fa2c7b1cca002197d910e4f3af2aa8844be2b54e9e2731f2"
+    },
+    "ingetrazo_d5_livesync/backup_replica.py": {
+      "source": "plugins/ingetrazo_d5_livesync/backup_replica.py",
+      "bytes": 8992,
+      "sha256": "26e0dc0f50de71a69f83d7110935d5c4c60fe28e1bf9b25f6574341bbd96446f"
+    },
+    "ingetrazo_d5_livesync/backup_schedule.py": {
+      "source": "plugins/ingetrazo_d5_livesync/backup_schedule.py",
+      "bytes": 1113,
+      "sha256": "07c5777e43c7185be8f31da96eb63a5139f3d67de9c0a1b3a091cbd5c3220dcf"
+    },
+    "ingetrazo_d5_livesync/backup_service.py": {
+      "source": "plugins/ingetrazo_d5_livesync/backup_service.py",
+      "bytes": 11240,
+      "sha256": "fbe1127901865e33d85f2d7ad7bc4a8a055511b0066b5a6f5bfaa4e10d05b90b"
+    },
+    "ingetrazo_d5_livesync/backup_tasks.py": {
+      "source": "plugins/ingetrazo_d5_livesync/backup_tasks.py",
+      "bytes": 705,
+      "sha256": "95263a15cfead1f5531be8c37b3a4d7086246d7b7aadd16cafb15fd10bb2d9a7"
+    },
+    "ingetrazo_d5_livesync/backup_ui.py": {
+      "source": "plugins/ingetrazo_d5_livesync/backup_ui.py",
+      "bytes": 18197,
+      "sha256": "6cbd40c45a7f328df70ff11820c3202e585bf89d4cf60a7793a1fc6b7174b6c2"
+    },
+    "ingetrazo_d5_livesync/bridge_backups.py": {
+      "source": "plugins/ingetrazo_d5_livesync/bridge_backups.py",
+      "bytes": 23856,
+      "sha256": "9a235dae81e4acda319b4648be6d9c17f8bbe14284d5b313797192aa4b9aa6b7"
+    },
+    "ingetrazo_d5_livesync/compact_ui.py": {
+      "source": "plugins/ingetrazo_d5_livesync/compact_ui.py",
+      "bytes": 1687,
+      "sha256": "a2a0f3e4b9eeac8b0471984e04a1742d8cd6eacf1cb2cbe0c7cbecebd66aa952"
+    },
+    "ingetrazo_d5_livesync/d5_adapter.py": {
+      "source": "plugins/ingetrazo_d5_livesync/d5_adapter.py",
+      "bytes": 16955,
+      "sha256": "1a3b48c7eec3979b9ffa482c7369a5eb445aefdd0c1b9534edf766be8f8ffbb3"
+    },
+    "ingetrazo_d5_livesync/d5_light_ui.py": {
+      "source": "plugins/ingetrazo_d5_livesync/d5_light_ui.py",
+      "bytes": 17444,
+      "sha256": "7b5ac5b89f839d8ad721f8ab8c3ea6c8307aee868054cd666e9d6cd3b4c53438"
+    },
+    "ingetrazo_d5_livesync/d5_lights.py": {
+      "source": "plugins/ingetrazo_d5_livesync/d5_lights.py",
+      "bytes": 5317,
+      "sha256": "0fc36dc37e0f93de30615fb6e4fd27e634660ca2ea7a40c0becc642e1482292a"
+    },
+    "ingetrazo_d5_livesync/discovery.py": {
+      "source": "plugins/ingetrazo_d5_livesync/discovery.py",
+      "bytes": 3144,
+      "sha256": "2df10432a24297b857433c2dd51fc10663f4e21c4bea03de1c69909f80798523"
+    },
+    "ingetrazo_d5_livesync/duplicate_models.py": {
+      "source": "plugins/ingetrazo_d5_livesync/duplicate_models.py",
+      "bytes": 22516,
+      "sha256": "c16921a256f019adf159c23fb3884eb9efa88ee77227faa4e9fbb5dd69b5234f"
+    },
+    "ingetrazo_d5_livesync/duplicate_ui.py": {
+      "source": "plugins/ingetrazo_d5_livesync/duplicate_ui.py",
+      "bytes": 1466,
+      "sha256": "e52c26ccd04c3745217136b1cb49b616380e71dacab8c3fbab44aebdd5a23168"
+    },
+    "ingetrazo_d5_livesync/fixture_lights.py": {
+      "source": "plugins/ingetrazo_d5_livesync/fixture_lights.py",
+      "bytes": 8608,
+      "sha256": "2bf6b2c1b5cbcdd0d3ee11fb33d6ce8fa54ea51adc317996f87c1bf1572c008c"
+    },
+    "ingetrazo_d5_livesync/fs_paths.py": {
+      "source": "plugins/ingetrazo_d5_livesync/fs_paths.py",
+      "bytes": 4171,
+      "sha256": "e58b8279eacc7bc84d07a8eaf4467a476e41dba30c67101e739ef352fac12dc6"
+    },
+    "ingetrazo_d5_livesync/host_activity.py": {
+      "source": "plugins/ingetrazo_d5_livesync/host_activity.py",
+      "bytes": 495,
+      "sha256": "97b10cadf6f10a10125cbca13126b53272d725c849e60a0c8a03c75a1b23f26a"
+    },
+    "ingetrazo_d5_livesync/host_motion.py": {
+      "source": "plugins/ingetrazo_d5_livesync/host_motion.py",
+      "bytes": 28437,
+      "sha256": "8e2dd217249bb50789b11617663bab290947625fe915d737e866094351fdc8f9"
+    },
+    "ingetrazo_d5_livesync/icons/light_point.svg": {
+      "source": "plugins/ingetrazo_d5_livesync/icons/light_point.svg",
+      "bytes": 292,
+      "sha256": "899bca40788cc16695a9271f0ace3dc54f39f5e3cfd3c90f8bb6ede41d3742c6"
+    },
+    "ingetrazo_d5_livesync/icons/light_spot.svg": {
+      "source": "plugins/ingetrazo_d5_livesync/icons/light_spot.svg",
+      "bytes": 312,
+      "sha256": "20587168d9cb8689f6f983fc40f8af681c28c75c79190c626accb2823caff761"
+    },
+    "ingetrazo_d5_livesync/incremental.py": {
+      "source": "plugins/ingetrazo_d5_livesync/incremental.py",
+      "bytes": 13311,
+      "sha256": "5515de6372acb67c12bf9d68a9c96bc1c2ed5f02410a0985da808da3867d5551"
+    },
+    "ingetrazo_d5_livesync/launcher.py": {
+      "source": "plugins/ingetrazo_d5_livesync/launcher.py",
+      "bytes": 1602,
+      "sha256": "39c6de65abc3e006310f7979b3b983b1d85486ab76c70a0ce03dd3d8e2722e29"
+    },
+    "ingetrazo_d5_livesync/layer_scope.py": {
+      "source": "plugins/ingetrazo_d5_livesync/layer_scope.py",
+      "bytes": 33785,
+      "sha256": "83b06675629abcd6ab7e263b1a69084ad9897dcaf1efa518f946584da6e39353"
+    },
+    "ingetrazo_d5_livesync/layer_ui.py": {
+      "source": "plugins/ingetrazo_d5_livesync/layer_ui.py",
+      "bytes": 8485,
+      "sha256": "7341ff0856319e4505a1e4f46733a77882fb781ec67e26c43de53a6b2f187242"
+    },
+    "ingetrazo_d5_livesync/light_data.py": {
+      "source": "plugins/ingetrazo_d5_livesync/light_data.py",
+      "bytes": 2696,
+      "sha256": "8fc5ea9c576f4eb19bc4ca320b9eec9a0598162c77cc063dcb6c7bd2ae414932"
+    },
+    "ingetrazo_d5_livesync/light_drag.py": {
+      "source": "plugins/ingetrazo_d5_livesync/light_drag.py",
+      "bytes": 7204,
+      "sha256": "94faf1c494d800253b66b2fb67bc0fc5b83990693d565f62cc263f178e1d3564"
+    },
+    "ingetrazo_d5_livesync/light_proxy.py": {
+      "source": "plugins/ingetrazo_d5_livesync/light_proxy.py",
+      "bytes": 9694,
+      "sha256": "29182c995fe2a2187398a11683ceec45008f0972d3f615ed65dfd6a98aec4a11"
+    },
+    "ingetrazo_d5_livesync/lighting.py": {
+      "source": "plugins/ingetrazo_d5_livesync/lighting.py",
+      "bytes": 7495,
+      "sha256": "c218391d2a57b3c0592e271d9305429138bde320936c8cf46e2c984da367e881"
+    },
+    "ingetrazo_d5_livesync/local_importer.py": {
+      "source": "plugins/ingetrazo_d5_livesync/local_importer.py",
+      "bytes": 4847,
+      "sha256": "7e7fa98071f92953d11f03afddad663a40e1afe5491413f90f64fa6a9c7a4a57"
+    },
+    "ingetrazo_d5_livesync/local_update.py": {
+      "source": "plugins/ingetrazo_d5_livesync/local_update.py",
+      "bytes": 8799,
+      "sha256": "9282fbc6e218bf0e9a7d8918fa9a105211f74cc8b1c02351929fcb95faabb460"
+    },
+    "ingetrazo_d5_livesync/material_audit.py": {
+      "source": "plugins/ingetrazo_d5_livesync/material_audit.py",
+      "bytes": 4289,
+      "sha256": "dbf60d61fb2a70723228b348249dc06166439a97d33625085b902fad46bef146"
+    },
+    "ingetrazo_d5_livesync/material_channels.py": {
+      "source": "plugins/ingetrazo_d5_livesync/material_channels.py",
+      "bytes": 8967,
+      "sha256": "0a5339c1904b5d1e1b8ed712bc8a17614269fb9a087aaa5fc3760c96f68fb4c4"
+    },
+    "ingetrazo_d5_livesync/material_identity.py": {
+      "source": "plugins/ingetrazo_d5_livesync/material_identity.py",
+      "bytes": 675,
+      "sha256": "c809eabfc068847943cc792b969ad9fa69ad4b8d041deaef91a93e7e1f98018f"
+    },
+    "ingetrazo_d5_livesync/material_recovery.py": {
+      "source": "plugins/ingetrazo_d5_livesync/material_recovery.py",
+      "bytes": 58349,
+      "sha256": "d361684a8a69edfb1f4f05255e3ce2450bf19df7b36b81437d02c9147ee1c427"
+    },
+    "ingetrazo_d5_livesync/material_review.py": {
+      "source": "plugins/ingetrazo_d5_livesync/material_review.py",
+      "bytes": 3414,
+      "sha256": "571ad757610846d2db90d5a9207f46050486775df6ac1aa82273659a84170527"
+    },
+    "ingetrazo_d5_livesync/motion_delta.py": {
+      "source": "plugins/ingetrazo_d5_livesync/motion_delta.py",
+      "bytes": 8020,
+      "sha256": "4a057f5533635774735b593c3d64ae49a32c5605de5dbf8ef44f3060aa573da7"
+    },
+    "ingetrazo_d5_livesync/named_materials.py": {
+      "source": "plugins/ingetrazo_d5_livesync/named_materials.py",
+      "bytes": 6707,
+      "sha256": "a8246b61e346b208a76c08e2677022a8153d65675ed52870a62ae1086c8d01d0"
+    },
+    "ingetrazo_d5_livesync/official_log.py": {
+      "source": "plugins/ingetrazo_d5_livesync/official_log.py",
+      "bytes": 3256,
+      "sha256": "561900495c8b2ac51d63486f80ae8b7de35c6607276d5e569f1025aea34133a4"
+    },
+    "ingetrazo_d5_livesync/optimization_backup.py": {
+      "source": "plugins/ingetrazo_d5_livesync/optimization_backup.py",
+      "bytes": 1943,
+      "sha256": "fce226ad3a56e191f9ef2d175f4804291ac70d024e8b951e4c7eacddb17ae461"
+    },
+    "ingetrazo_d5_livesync/panel.py": {
+      "source": "plugins/ingetrazo_d5_livesync/panel.py",
+      "bytes": 55248,
+      "sha256": "2da1181d83d930dcc476bc3936fd94e0a539a4b09866778a9fbd83e9d962a21b"
+    },
+    "ingetrazo_d5_livesync/perf_diagnostics.py": {
+      "source": "plugins/ingetrazo_d5_livesync/perf_diagnostics.py",
+      "bytes": 17134,
+      "sha256": "51d7531405f41e208df1fa98f866ca2a157fecd05a82bab31a1ca46b6bbc48e8"
+    },
+    "ingetrazo_d5_livesync/preflight.py": {
+      "source": "plugins/ingetrazo_d5_livesync/preflight.py",
+      "bytes": 4612,
+      "sha256": "8c9f925c063506c3b8ab1a5377d14db7d67553e9081098b76c64060997a4daef"
+    },
+    "ingetrazo_d5_livesync/project_store.py": {
+      "source": "plugins/ingetrazo_d5_livesync/project_store.py",
+      "bytes": 7149,
+      "sha256": "380b4c3c98efac9b5f0e88df6e4c20450c31e82322866d2e0f3c2a0346bd2871"
+    },
+    "ingetrazo_d5_livesync/project_transfer.py": {
+      "source": "plugins/ingetrazo_d5_livesync/project_transfer.py",
+      "bytes": 14774,
+      "sha256": "ea2a3fe732df34abd86e22794ef7f5202cb1e0f0e835941c6497b59f94b466b2"
+    },
+    "ingetrazo_d5_livesync/recovery_diagnostics.py": {
+      "source": "plugins/ingetrazo_d5_livesync/recovery_diagnostics.py",
+      "bytes": 8141,
+      "sha256": "9b98a844b410661b39e6f714d025671ad48d4aaacb5b731133d6fed6f39877f5"
+    },
+    "ingetrazo_d5_livesync/recovery_faces.py": {
+      "source": "plugins/ingetrazo_d5_livesync/recovery_faces.py",
+      "bytes": 30106,
+      "sha256": "6be3326ce8070a29d149cb19c68a1e2fe9b58ec04be1f95b6e256f43f0e343dc"
+    },
+    "ingetrazo_d5_livesync/recovery_matching.py": {
+      "source": "plugins/ingetrazo_d5_livesync/recovery_matching.py",
+      "bytes": 31531,
+      "sha256": "5abc5471f402dfe0a5129d59eb4c74ad9fdec2449081bbcbd18fadcde11c2d48"
+    },
+    "ingetrazo_d5_livesync/renderer_watch.py": {
+      "source": "plugins/ingetrazo_d5_livesync/renderer_watch.py",
+      "bytes": 5232,
+      "sha256": "885191bdb7b5ddaf5eec0922f2d520e12d3dd87b63a1cc6f5ee60466cd02a63f"
+    },
+    "ingetrazo_d5_livesync/save_reminder.py": {
+      "source": "plugins/ingetrazo_d5_livesync/save_reminder.py",
+      "bytes": 1506,
+      "sha256": "433ba438f03f65dd5b52ee4d11848453b8648fc52779af683d49062354c2df72"
+    },
+    "ingetrazo_d5_livesync/schedule.py": {
+      "source": "plugins/ingetrazo_d5_livesync/schedule.py",
+      "bytes": 2626,
+      "sha256": "06a532c832e7ffc8dd8f27288c688eeac3a17fbaeed1b8b46dcb271d2c491460"
+    },
+    "ingetrazo_d5_livesync/shared_health.py": {
+      "source": "plugins/ingetrazo_d5_livesync/shared_health.py",
+      "bytes": 2214,
+      "sha256": "f9c14e6f710bc6c193899f1b917b3bdaf7199870dc814d6320c0af13f5b4c99e"
+    },
+    "ingetrazo_d5_livesync/shared_storage.py": {
+      "source": "plugins/ingetrazo_d5_livesync/shared_storage.py",
+      "bytes": 9586,
+      "sha256": "5becc92d5eb28b440495593280e25d4ddcc04bcfe64434c632539c6c19941dfb"
+    },
+    "ingetrazo_d5_livesync/skp_material_names.py": {
+      "source": "plugins/ingetrazo_d5_livesync/skp_material_names.py",
+      "bytes": 4017,
+      "sha256": "11a7aabbee880cbff3daa7e0d9c4cb10e74b96aaeeb3511b6b0eef27cca759cd"
+    },
+    "ingetrazo_d5_livesync/skp_surfaces.py": {
+      "source": "plugins/ingetrazo_d5_livesync/skp_surfaces.py",
+      "bytes": 7351,
+      "sha256": "6c18e6b06b8b207298931a61d87f9df4ff8bab0016d7f9b2d4f0c8aa6533eef8"
+    },
+    "ingetrazo_d5_livesync/status_model.py": {
+      "source": "plugins/ingetrazo_d5_livesync/status_model.py",
+      "bytes": 9813,
+      "sha256": "4d55d71f991505f896cd953c7ec558851db1ff2cec976bba6939ea64027afc7b"
+    },
+    "ingetrazo_d5_livesync/status_ui.py": {
+      "source": "plugins/ingetrazo_d5_livesync/status_ui.py",
+      "bytes": 7808,
+      "sha256": "7952e20820f70c33eae45f64b97451c8866b02fe05b367b278c2fd2fafc4589c"
+    },
+    "ingetrazo_d5_livesync/storage_ui.py": {
+      "source": "plugins/ingetrazo_d5_livesync/storage_ui.py",
+      "bytes": 17372,
+      "sha256": "a8880500f009874a608908597d89384207bc8c939af29054b7cd23fb955336f2"
+    },
+    "ingetrazo_d5_livesync/surface_coverage.py": {
+      "source": "plugins/ingetrazo_d5_livesync/surface_coverage.py",
+      "bytes": 17068,
+      "sha256": "1a2dd26b68dac9e404224544df078e7768de92ef70e8f3a6ebb62cc55c3e27bd"
+    },
+    "ingetrazo_d5_livesync/surface_resume.py": {
+      "source": "plugins/ingetrazo_d5_livesync/surface_resume.py",
+      "bytes": 4807,
+      "sha256": "d3becf6a99354f7a4831f1fd7ebe8ce6a0a5e61fed0955f9fea20e40c045d3ae"
+    },
+    "ingetrazo_d5_livesync/sync_plan.py": {
+      "source": "plugins/ingetrazo_d5_livesync/sync_plan.py",
+      "bytes": 1703,
+      "sha256": "13896443082dcb1aba2ac43bd0005cd452d23765f709e34c824c661e72feb72e"
+    },
+    "ingetrazo_d5_livesync/transport.py": {
+      "source": "plugins/ingetrazo_d5_livesync/transport.py",
+      "bytes": 16067,
+      "sha256": "b45c4fe8c8e12d2ac885f611e0d466ebc7dce3a1be1563832e806f0c7bf4b9b8"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/__init__.py": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/__init__.py",
+      "bytes": 17550,
+      "sha256": "84d3be1df7e52edfbb12b4939b6003643a69066f9db2d76d2fab66d3aefcc00e"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/ambience.py": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/ambience.py",
+      "bytes": 7266,
+      "sha256": "cc80de41a38dfccf6ca9488931bf86572f3fa04abb479432bf200a0c2e7934e0"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/blender_manifest.toml": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/blender_manifest.toml",
+      "bytes": 483,
+      "sha256": "d882856427d9147b5c838a878ee1f838791589640030c6cce5a6c353e3d5918d"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/build.py": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/build.py",
+      "bytes": 56619,
+      "sha256": "a63f0aeb5a5acbea3f7b236e2dd417ed58fd5497a6530c32fc31e29abf4cc37f"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/earcut.LICENSE.txt": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/earcut.LICENSE.txt",
+      "bytes": 738,
+      "sha256": "0b348fff56384b43dbb37593906904e56d0f9deb51eae590d4dc6d427fbf1808"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/finish.py": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/finish.py",
+      "bytes": 5787,
+      "sha256": "6e37519251f882b371aee36e22f8d90d3e130ff37a26720218b3cdc2185e949d"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/igz.py": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/igz.py",
+      "bytes": 22973,
+      "sha256": "c8facf9caeb17e1a1af43aca7a58f8129a35e8b29508d7fdfaabfda2887a0294"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/triangulate.py": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/triangulate.py",
+      "bytes": 14252,
+      "sha256": "7547273757e8f86f8490346d34a1d5ce6ad6d44c3731f11ceb4ac52a61eff054"
+    },
+    "ingetrazo_d5_livesync/vendor/ingetrazo_io/writeback.py": {
+      "source": "plugins/ingetrazo_d5_livesync/vendor/ingetrazo_io/writeback.py",
+      "bytes": 15546,
+      "sha256": "83f4caff60c4077973823b21b486e144b19b6180f066a46f916744e3318b227f"
+    },
+    "ingetrazo_d5_livesync/visibility.py": {
+      "source": "plugins/ingetrazo_d5_livesync/visibility.py",
+      "bytes": 3479,
+      "sha256": "c62ec9d4af81c1cf1fa16ea77f3bd8ce43a0ee15d2d0818960635d26576f7a49"
+    },
+    "ingetrazo_d5_livesync/visibility_delta.py": {
+      "source": "plugins/ingetrazo_d5_livesync/visibility_delta.py",
+      "bytes": 4065,
+      "sha256": "894eb5a9efc5ddcdc5bba86216460dacee4d17e8fddb930ce94deb68182e41b6"
+    },
+    "ingetrazo_d5_livesync/worker.py": {
+      "source": "plugins/ingetrazo_d5_livesync/worker.py",
+      "bytes": 46504,
+      "sha256": "840113a7b3bdc6471e3ff8caf0b34bfd99850cc11c82eb03450204c0408cbd4c"
+    },
+    "ingetrazo_d5_livesync/使用說明.txt": {
+      "source": "plugins/ingetrazo_d5_livesync/使用說明.txt",
+      "bytes": 16554,
+      "sha256": "6750fd33707819d913e2b630f5752299f28791fe8ea4509afdb7aa12dd999bf0"
+    },
+    "累積更新紀錄.md": {
+      "source": "04_D5LiveSync/releases/0.9.12/累積更新紀錄.md",
+      "bytes": 34654,
+      "sha256": "b7ab944ce7cc4489911eb271ee50f12812be2b7f4782c1b232df15811b75dff0"
+    },
+    "驗證結果.txt": {
+      "source": "04_D5LiveSync/releases/0.9.12/驗證結果.txt",
+      "bytes": 584,
+      "sha256": "801f8a5e19c1de257c9ce5f5c91ccdd18284c5f768273868ae304e47a06fe1e5"
+    }
+  }
+}

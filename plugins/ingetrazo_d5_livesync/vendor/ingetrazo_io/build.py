@@ -11,8 +11,8 @@ The mapping:
   moves the whole assembly as in IngeTrazo;
 - component copies share ONE mesh datablock (linked duplicates): edit it
   once in Blender, every copy follows;
-- faces → polygons as drawn (n-gons kept; faces with holes, which Blender
-  cannot hold, are triangulated); soft edges → smooth shading with every
+- faces → polygons as drawn (coplanar n-gons kept; warped faces and
+  faces with holes use the source triangulation); soft edges → smooth shading with every
   other edge marked sharp, so curved surfaces read smooth and corners stay
   crisp;
 - paint → materials (the registry name when the face has one), textures
@@ -49,6 +49,7 @@ from mathutils.geometry import tessellate_polygon
 from . import ambience as amb
 from . import finish as fin
 from . import igz
+from .triangulate import source_triangles
 
 DOC_PROP = "ingetrazo_doc"
 KEY_PROP = "ingetrazo_key"
@@ -79,6 +80,7 @@ OVERCAST_SKY = (0.62, 0.66, 0.70)
 #: ``loose``, ``proto/<i>`` or ``g/<i>/<j>…``). Sending UVs back needs both
 #: to find the face to write.
 FACE_ATTR = "ingetrazo_face"
+OPENING_FACES_PROP = "ingetrazo_opening_faces"
 SRC_PROP = "ingetrazo_src"
 #: A recentred mesh's way back to IngeTrazo's coordinates (16 floats, row
 #: major): IngeTrazo point = origin @ Blender vertex.
@@ -125,6 +127,27 @@ def _has_cutout(img) -> bool:
 
 def _short(name: str, limit: int = 63) -> str:
     return name if len(name) <= limit else name[:limit]
+
+
+def split_retraced_ring(points, keys):
+    """Remove retraced links and recover simple boundary loops."""
+    compact = [(key, point) for index, (key, point) in enumerate(zip(keys, points))
+               if key != keys[index - 1]]
+    if len(compact) < 3 or len({key for key, _ in compact}) == len(compact):
+        return None
+    rings, trail, positions = [], [], {}
+    for key, point in (*compact, compact[0]):
+        if key not in positions:
+            positions[key] = len(trail)
+            trail.append((key, point))
+            continue
+        start = positions[key]
+        if len(trail) - start >= 3:
+            rings.append([item[1] for item in trail[start:]])
+        for previous, _ in trail[start + 1:]:
+            del positions[previous]
+        del trail[start + 1:]
+    return rings
 
 
 class Builder:
@@ -385,7 +408,7 @@ class Builder:
 
     # ---- Meshes ----------------------------------------------------------------
     def mesh(self, mjson: dict, container: dict | None, name: str,
-             src: str | None = None):
+             src: str | None = None, *, legacy_tessellation: bool = False):
         """A mesh datablock for an IngeTrazo mesh, shared by every user of
         the same prototype and container paint (component copies)."""
         ckey = None
@@ -397,8 +420,11 @@ class Builder:
         verts: list = []
         vidx: dict = {}
 
+        def point_key(p):
+            return (round(p[0], 6), round(p[1], 6), round(p[2], 6))
+
         def vi(p) -> int:
-            k = (round(p[0], 6), round(p[1], 6), round(p[2], 6))
+            k = point_key(p)
             i = vidx.get(k)
             if i is None:
                 i = vidx[k] = len(verts)
@@ -412,6 +438,10 @@ class Builder:
         mat_slots: list = []
         slot_of: dict = {}
         diagonals: set = set()
+        boundaries: set = set()
+        source_fill_normals = {}
+        source_fill_count = 0
+        opening_faces = []
 
         def slot(mat) -> int:
             s = slot_of.get(mat.name)
@@ -432,18 +462,48 @@ class Builder:
             normal = igz.polygon_normal(outer)
             tex = attrs.get("texture") if isinstance(attrs.get("texture"), dict) else None
             holes = [[tuple(p) for p in h] for h in f.get("holes", []) or [] if len(h) >= 3]
-            if holes:
-                rings = [outer] + holes
+            # SketchUp can encode an opening by walking a bridge edge twice
+            # within a single ring. Blender n-gons cannot repeat a vertex,
+            # but scan-fill can triangulate the original outline.
+            repeated_rings = None
+            if not holes and len(outer) > 3:
+                corners = [point_key(p) for p in outer]
+                repeated_rings = split_retraced_ring(outer, corners)
+            # Leave ordinary planar n-gons and existing triangles intact.
+            # A warped polygon's diagonal defines its physical surface.
+            warped = (not legacy_tessellation and len(outer) > 3 and repeated_rings is None and
+                      any(abs(igz.dot(igz.sub(p, outer[0]), normal)) > 0.0002
+                          for p in outer[1:]))
+            if holes or (repeated_rings and len(repeated_rings) > 1):
+                opening_faces.append(f_index)
+            triangulated = bool(holes) or repeated_rings is not None or warped
+            if triangulated:
+                rings = repeated_rings if repeated_rings is not None else [outer] + holes
                 flat = [p for r in rings for p in r]
-                tris = tessellate_polygon([[Vector(p) for p in r] for r in rings])
+                tris = None
+                if not legacy_tessellation and repeated_rings is None:
+                    try:
+                        tris = source_triangles(rings, normal)
+                    except RecursionError:
+                        # Complex invalid contours can exhaust earcut's recovery.
+                        pass
+                if tris is not None:
+                    source_fill_count += 1
+                elif not holes and repeated_rings is None:
+                    # Invalid warped input keeps Blender's previous fallback.
+                    triangulated = False
+                else:
+                    tris = tessellate_polygon([[Vector(p) for p in r] for r in rings])
                 polys = []
-                for a, b, c in tris:
+                for a, b, c in tris or ():
                     tri = [flat[a], flat[b], flat[c]]
                     tn = igz.cross(igz.sub(tri[1], tri[0]), igz.sub(tri[2], tri[0]))
+                    if igz.dot(tn, tn) <= 1e-24:
+                        continue
                     if igz.dot(tn, normal) < 0:
                         tri = [tri[0], tri[2], tri[1]]
                     polys.append(tri)
-            else:
+            if not triangulated:
                 polys = [outer]
             for poly in polys:
                 idx = []
@@ -459,10 +519,20 @@ class Builder:
                 face_src.append(f_index)
                 face_mats.append(s)
                 face_uvs.append(igz.face_uvs(tex, normal, poly) if tex else None)
-                if holes:
+                if triangulated:
                     for k in range(len(idx)):
                         diagonals.add(frozenset((idx[k], idx[(k + 1) % len(idx)])))
+            if triangulated:
+                # Use the emitted vertices without adding unused boundary
+                # points that the tessellator dropped as collinear.
+                outline = [tuple(vidx.get(point_key(p)) for p in ring) for ring in rings]
+                edges = {frozenset((ring[i - 1], corner))
+                         for ring in outline for i, corner in enumerate(ring)
+                         if corner is not None and ring[i - 1] is not None}
+                boundaries.update(edges)
+                source_fill_normals[f_index] = (normal, edges)
         soft: set = set()
+        real: set = set()
         loose: list = []
         face_edges = {frozenset((fi[k], fi[(k + 1) % len(fi)]))
                       for fi in faces for k in range(len(fi))}
@@ -471,19 +541,40 @@ class Builder:
             if a == b:
                 continue
             key = frozenset((a, b))
+            if diagonals:
+                real.add(key)
             if e.get("soft"):
                 soft.add(key)
             if key not in face_edges and not e.get("hidden"):
                 loose.append((a, b))
-        # A holed face's triangulation adds diagonals: they are not IngeTrazo
-        # edges, so they must never shade sharp.
-        real = {frozenset((vi(tuple(e["a"])), vi(tuple(e["b"]))))
-                for e in mjson.get("edges", []) or []}
-        soft |= {d for d in diagonals if d not in real}
-
+        # Only diagonals introduced by triangulation are automatically soft.
+        # A perimeter or opening edge can be absent from the explicit edge
+        # list of an IGZ snapshot and must still keep its original boundary.
+        flat_normals = {index: normal for index, (normal, edges) in source_fill_normals.items()
+                        if edges.isdisjoint(soft)}
+        soft.update(diagonals - boundaries - real)
         me = bpy.data.meshes.new(_short(name))
         me.from_pydata(verts, loose, faces)
-        me.validate(clean_customdata=False)
+        if faces:
+            face_order = me.attributes.new("bridge_validation_order", "INT", "FACE")
+            face_order.data.foreach_set("value", list(range(len(faces))))
+        if me.validate(clean_customdata=False) and me.polygons:
+            original_indices = [item.value for item in me.attributes["bridge_validation_order"].data]
+            # Blender discards polygons with duplicate vertex sets, including
+            # opposite windings. A new diagonal can collide with a different
+            # source face in overlapping geometry. Keep the previous fill if
+            # validation removes any of the candidate polygons.
+            if source_fill_count and len(original_indices) != len(faces):
+                bpy.data.meshes.remove(me)
+                self.stats["source_tessellation_overlap_fallbacks"] = (
+                    self.stats.get("source_tessellation_overlap_fallbacks", 0) + 1)
+                return Builder.mesh(self, mjson, container, name, src, legacy_tessellation=True)
+            face_mats = [face_mats[i] for i in original_indices]
+            face_src = [face_src[i] for i in original_indices]
+            face_uvs = [face_uvs[i] for i in original_indices]
+        face_order = me.attributes.get("bridge_validation_order")
+        if face_order is not None:
+            me.attributes.remove(face_order)
         for m in mat_slots:
             me.materials.append(m)
         if me.polygons:
@@ -504,9 +595,22 @@ class Builder:
             attr = me.attributes.get("sharp_edge") or \
                 me.attributes.new("sharp_edge", "BOOLEAN", "EDGE")
             attr.data.foreach_set("value", sharp)
+            if flat_normals:
+                # A hard-edged IGZ face has one normal for the whole face.
+                # Keep it on every generated triangle, including triangles
+                # near holes and thin corners with unstable geometric normals.
+                normals = [(0.0, 0.0, 0.0)] * len(me.loops)
+                for poly, source in zip(me.polygons, face_src):
+                    normal = flat_normals.get(source)
+                    if normal is not None:
+                        normals[poly.loop_start:poly.loop_start + poly.loop_total] = (
+                            [normal] * poly.loop_total)
+                me.normals_split_custom_set(normals)
             if src is not None and len(face_src) == len(me.polygons):
                 fa = me.attributes.new(FACE_ATTR, "INT", "FACE")
                 fa.data.foreach_set("value", face_src)
+                if opening_faces:
+                    me[OPENING_FACES_PROP] = opening_faces
                 me[SRC_PROP] = src
                 if container:
                     # The group paint unpainted faces wear: what a face gets
@@ -518,6 +622,9 @@ class Builder:
         me.update()
         me[DOC_PROP] = self.doc_path
         self.stats["faces"] += len(me.polygons)
+        if source_fill_count:
+            self.stats["source_triangulated_faces"] = (
+                self.stats.get("source_triangulated_faces", 0) + source_fill_count)
         self.meshes[cache_key] = me
         return me
 

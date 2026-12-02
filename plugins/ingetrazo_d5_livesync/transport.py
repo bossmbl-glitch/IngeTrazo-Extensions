@@ -69,7 +69,7 @@ class SnapshotSession:
         self.motion_candidate_revision=0;self.motion_base_hash=None;self.motion_protocol=False;self.last_fallback_reason='first_full_sync'
         self.partial_enabled=False;self.partial_protocol=False;self.motion_enabled=True
         write_json(self.directory / "owner.json", {
-            "plugin": "ingetrazo_d5_livesync", "version": "0.9.11",
+            "plugin": "ingetrazo_d5_livesync", "version": "0.9.12",
             "parent_pid": os.getpid(), "created": time.time(),
         })
 
@@ -214,7 +214,7 @@ class SnapshotSession:
         policy = host_policy(scene)
         layers = light_layers(scene) if lights else {}
         if certificate is not None and before_cv==getattr(scene,'content_version',None):
-            try:candidate=certificate.capture(with_dependencies=True,allow_edit=self.partial_enabled)
+            try:candidate=certificate.capture(with_dependencies=True,allow_edit=self.partial_enabled,allow_lights=True)
             except (ValueError,AttributeError,TypeError):candidate=None
         manifest = {"revision": number, "layer_policy": policy, "d5_light_layers": layers, "file": target.name,
                     "kind":"full","source_fast_path":False,"fast_fallback_reason":self.last_fallback_reason,

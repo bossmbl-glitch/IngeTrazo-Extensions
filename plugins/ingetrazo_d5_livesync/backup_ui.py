@@ -2,7 +2,8 @@
 """Stopped-session recovery point browser for the current document only."""
 import datetime as dt
 import os
-from pathlib import Path
+try:from .fs_paths import Path
+except ImportError:from fs_paths import Path
 import re
 from PySide6.QtCore import QUrl,QDate
 from PySide6.QtGui import QDesktopServices
@@ -66,7 +67,8 @@ class BridgeBackupsDialog(QDialog):
         raw=(getattr(self.panel.app.scene,'plugin_data',{}) or {}).get(KEY,{}) or {}
         pid=raw.get('bridge_project_id','')
         if not isinstance(pid,str) or not re.fullmatch('[0-9a-f]{32}',pid):raise ValueError('目前文件尚無橋接專案識別')
-        root=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'IngeTrazoD5Bridge'/'projects'/pid
+        from .shared_storage import resolve_project
+        root=resolve_project(self.panel.app.scene,getattr(self.panel,'settings',None),create_local=False)
         if require_exists and not root.is_dir():raise ValueError('找不到目前文件的橋接專案資料夾')
         return root.resolve()
 
@@ -79,7 +81,7 @@ class BridgeBackupsDialog(QDialog):
         return self.rows[row] if 0<=row<len(self.rows) else None
 
     def update_controls(self):
-        row=self.selected();valid=bool(row and row.get('valid'));stopped=self.stopped() and self.task is None
+        row=self.selected();valid=bool(row and row.get('valid'));stopped=self.stopped() and self.task is None and not getattr(self.panel,'bridge_file_task',False)
         self.manual.setEnabled(stopped and self.directory is not None)
         self.restore.setEnabled(stopped and valid);self.pin.setEnabled(stopped and valid and not row.get('protected_slots'))
         self.verify.setEnabled(valid and self.task is None)
@@ -161,7 +163,7 @@ class BridgeBackupsDialog(QDialog):
         self.start_task(lambda p:backups.restore_point(p,row['path']),completed)
 
     def start_task(self,action,completed=None,require_stopped=True):
-        if self.task is not None or (require_stopped and not self.stopped()):return
+        if self.task is not None or getattr(self.panel,'bridge_file_task',False) or (require_stopped and not self.stopped()):return
         try:
             project=self.project()
             if project!=self.directory:raise ValueError('文件已變更，請重新讀取')
@@ -219,7 +221,11 @@ class BridgeBackupsDialog(QDialog):
         if not filename:return
         if Path(filename).suffix.lower()!='.zip':filename+='.zip'
         from .project_transfer import export_project
-        self.start_task(lambda p:export_project(p,filename),lambda result:self.notice.setText('移機包已匯出，含所有已完成保護點；D5／原始 IGZ 不包含。'))
+        def exported(result):
+            message='移機包已匯出，含已完成的還原點。請另外保留 D5 專案、原始 IGZ 和 SKP。'
+            if result['format']==2:message+='已一併保存舊材質設定與 D5 匯出檔。'
+            self.notice.setText(message)
+        self.start_task(lambda p:export_project(p,filename),exported)
 
     def import_project(self):
         if not self.stopped():return
@@ -239,6 +245,8 @@ class BridgeBackupsDialog(QDialog):
         except Exception as exc:QMessageBox.warning(self,'移機匯入未完成',str(exc));return
         self.refresh()
         message=f'已匯入 {result["points_imported"]} 個還原點；請設定本機 Blender／D5 路徑並核對伺服器專案，再手動開始同步。'
+        if result.get('material_recovery_included'):
+            message+=' 已載入舊材質設定。若原 SKP 路徑有變，可在「設定本案 D5 舊材質還原」只更新原 SKP 路徑。'
         self.notice.setText(message);self.panel.status.setText(message);self.panel.progress.stop(message)
 
     def open_folder(self):

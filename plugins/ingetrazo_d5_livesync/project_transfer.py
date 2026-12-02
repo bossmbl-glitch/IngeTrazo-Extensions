@@ -5,7 +5,9 @@ import datetime as dt
 import hashlib
 import json
 import ntpath
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
+try:from .fs_paths import Path
+except ImportError:from fs_paths import Path
 import re
 import shutil
 import stat
@@ -15,20 +17,35 @@ import zipfile
 import os
 try:
     from . import bridge_backups as b
+    from .material_recovery import PROFILE_NAME, read_profile
 except ImportError:
     import bridge_backups as b
+    from material_recovery import PROFILE_NAME, read_profile
 
 MANIFEST='transfer.json'
 MAX_FILES=20000
 MAX_BYTES=100*1024**3
+PROFILE_JSON=PROFILE_NAME+'/profile.json'
+
+
+def recovery_files(project):
+    profile=b.inside(project,PROFILE_JSON)
+    if not profile.exists():return {}
+    if profile.stat().st_size>64*1024:raise ValueError('舊材質設定檔過大')
+    _, digest, name=read_profile(profile.parent)
+    archive=b.inside(project,PROFILE_NAME+'/'+name)
+    if b.digest(archive)!=digest:raise ValueError('舊材質匯出檔雜湊不符')
+    return {str(PurePosixPath(PROFILE_NAME)/name):{'bytes':archive.stat().st_size,'sha256':digest},
+            PROFILE_JSON:{'bytes':profile.stat().st_size,'sha256':b.digest(profile)}}
 
 
 def model_path(directory):
     return ntpath.join(directory,'model.igz') if '\\' in directory else directory.rstrip('/')+'/model.igz'
 
 
-def _rebase(state, origin, target):
-    if not isinstance(state,dict) or state.get('project_directory')!=origin:
+def _rebase(state, origin, target,origin_storage_id=None):
+    if not isinstance(state,dict) or (state.get('project_directory')!=origin and
+            not (origin_storage_id and state.get('shared_storage_id')==origin_storage_id)):
         raise ValueError('移機配對的原始路徑不符')
     state=copy.deepcopy(state)
     owners=state.get('transfer_model_owners',[model_path(origin)])
@@ -37,6 +54,11 @@ def _rebase(state, origin, target):
     state['project_directory']=str(Path(target).resolve())
     state['transfer_model_owners']=owners
     state.setdefault('transferred_from',origin)
+    try:from .project_store import shared_marker
+    except ImportError:from project_store import shared_marker
+    marker=shared_marker(target)
+    if marker:state['shared_storage_id']=marker['storage_id']
+    else:state.pop('shared_storage_id',None)
     b.validate_state(target,state,files=False)
     return state
 
@@ -61,22 +83,30 @@ def _inspect(z):
         names.add(info.filename)
     if MANIFEST not in names or z.getinfo(MANIFEST).file_size>8*1024**2:raise ValueError('移機包缺少有效清單')
     m=json.loads(z.read(MANIFEST))
-    if (not isinstance(m,dict) or m.get('format')!=1 or m.get('kind')!='ingetrazo-bridge-transfer'
+    if (not isinstance(m,dict) or m.get('format') not in (1,2) or m.get('kind')!='ingetrazo-bridge-transfer'
             or not re.fullmatch('[0-9a-f]{32}',m.get('project_id',''))
             or m.get('d5_included') is not False or m.get('native_igz_included') is not False):
         raise ValueError('不支援的移機包')
     origin=m.get('origin_directory')
     if not isinstance(origin,str) or not origin:raise ValueError('移機來源路徑無效')
+    if 'origin_storage_id' in m and (not isinstance(m['origin_storage_id'],str) or not re.fullmatch('[0-9a-f]{32}',m['origin_storage_id'])):raise ValueError('移機共用識別無效')
     records=m.get('files')
     if not isinstance(records,dict) or set(records)!=(names-{MANIFEST}):raise ValueError('移機檔案清單不符')
     points=m.get('points')
     if (not isinstance(points,list) or not points or len(points)!=len(set(points))
             or any(not isinstance(n,str) or not re.fullmatch(r'point-[A-Za-z0-9_-]+',n) for n in points)
             or m.get('current_point') not in points):raise ValueError('移機還原點清單無效')
+    material_names={n for n in records if n.startswith(PROFILE_NAME+'/')}
+    if m['format']==2:
+        if (PROFILE_JSON not in material_names or len(material_names)!=2
+                or z.getinfo(PROFILE_JSON).file_size>64*1024
+                or not all(n==PROFILE_JSON or re.fullmatch(PROFILE_NAME+r'/appearance(?:-[0-9a-f]{64})?\.d5a',n) for n in material_names)):
+            raise ValueError('移機舊材質清單無效')
+    elif material_names:raise ValueError('移機包含非橋接檔案')
     for name,record in records.items():
         _safe_name(name)
         parts=PurePosixPath(name).parts
-        if len(parts)<3 or parts[0]!=b.ROOT or parts[1] not in points:raise ValueError('移機包含非橋接檔案')
+        if name not in material_names and (len(parts)<3 or parts[0]!=b.ROOT or parts[1] not in points):raise ValueError('移機包含非橋接檔案')
         if (not isinstance(record,dict) or type(record.get('bytes')) is not int or record['bytes']<1
                 or record['bytes']!=z.getinfo(name).file_size
                 or not re.fullmatch('[0-9a-f]{64}',record.get('sha256',''))):raise ValueError('移機檔案紀錄無效')
@@ -102,10 +132,15 @@ def export_project(project,destination):
             for relative in ['backup.json']+[r['path'] for r in row['files']]:
                 source=b.inside(point,relative)
                 name=source.relative_to(project).as_posix();files[name]={'bytes':source.stat().st_size,'sha256':b.digest(source)}
-        m={'format':1,'kind':'ingetrazo-bridge-transfer','plugin_version':b.VERSION,'project_id':pid,
+        material=recovery_files(project);files.update(material)
+        m={'format':2 if material else 1,'kind':'ingetrazo-bridge-transfer','plugin_version':b.VERSION,'project_id':pid,
            'origin_directory':str(project),'created_at':dt.datetime.now(dt.timezone.utc).isoformat(),
            'current_point':current.name,'points':[Path(r['path']).name for r in rows],
            'files':files,'d5_included':False,'native_igz_included':False}
+        try:from .project_store import shared_marker
+        except ImportError:from project_store import shared_marker
+        marker=shared_marker(project)
+        if marker:m['origin_storage_id']=marker['storage_id']
         destination.parent.mkdir(parents=True,exist_ok=True)
         fd,temp=tempfile.mkstemp(prefix=destination.name+'.',suffix='.pending',dir=destination.parent);os.close(fd)
         with zipfile.ZipFile(temp,'w',zipfile.ZIP_DEFLATED,allowZip64=True) as z:
@@ -131,14 +166,18 @@ def _unpack(archive,target):
             path=b.inside(target,name);path.parent.mkdir(parents=True,exist_ok=True)
             h=hashlib.sha256()
             with z.open(name) as src,path.open('wb') as dst:
-                for chunk in iter(lambda:src.read(1024*1024),b''):h.update(chunk);dst.write(chunk)
+                for chunk in iter(lambda:src.read(1024*1024),b''):h.update(chunk);dst.write(chunk);b.io_yield()
             if h.hexdigest()!=record['sha256']:raise ValueError('移機包檔案雜湊驗證失敗')
+    if m['format']==2:
+        _, digest, name=read_profile(target/PROFILE_NAME)
+        record=m['files'].get(PROFILE_NAME+'/'+name)
+        if not record or record['sha256']!=digest:raise ValueError('移機舊材質設定與匯出檔不符')
     # Source metadata is verified before changing any path or hash record.
     for name in m['points']:
         point=target/b.ROOT/name;manifest=b.read_json(point/'backup.json')
         state=b.read_json(point/b.STATE)
         if not isinstance(manifest,dict) or manifest.get('state')!=state:raise ValueError('移機配對紀錄不符')
-        state=_rebase(state,m['origin_directory'],target)
+        state=_rebase(state,m['origin_directory'],target,m.get('origin_storage_id'))
         expected={'backup.json','bridge.blend',b.STATE,state['scope_file']}
         archived={PurePosixPath(n).relative_to(PurePosixPath(b.ROOT)/name).as_posix() for n in m['files'] if PurePosixPath(n).parts[1]==name}
         if archived!=expected:raise ValueError('移機還原點含多餘或缺少檔案')
@@ -178,6 +217,16 @@ def import_project(project,archive):
         project.mkdir(exist_ok=True);lease=b._lease(project)
         try:
             b.recover_restore(project)
+            material=stage/PROFILE_NAME
+            target=project/PROFILE_NAME
+            has_material=m['format']==2
+            install_material=has_material and not (target/'profile.json').exists()
+            if has_material and not install_material:
+                _, incoming_digest, _=read_profile(material)
+                _, existing_digest, _=read_profile(target)
+                if incoming_digest!=existing_digest:
+                    raise ValueError('目前已有不同的舊材質設定，已停止匯入以保留現況')
+                recovery_files(project)
             # Existing recovery points are never overwritten or pruned.
             root=b.inside(project,b.ROOT);root.mkdir(exist_ok=True)
             mapping={}
@@ -190,8 +239,19 @@ def import_project(project,archive):
                 finally:
                     if pending.exists():shutil.rmtree(pending)
                 mapping[name]=new
-            result=b._restore_point(project,mapping[m['current_point']])
-            return {**result,'points_imported':len(mapping),'project_id':pid}
+            profile=None
+            if install_material:
+                _, digest, name=read_profile(material)
+                appearance=b.inside(project,PROFILE_NAME+'/'+name)
+                target.mkdir(exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix='recovery-import-',dir=target) as temp:
+                    copied=Path(temp)/name
+                    if b.copy_verified(material/name,copied)['sha256']!=digest:
+                        raise ValueError('移機舊材質複製雜湊不符')
+                    os.replace(copied,appearance)
+                profile=b.read_json(material/'profile.json')
+            result=b._restore_point(project,mapping[m['current_point']],material_profile=profile)
+            return {**result,'points_imported':len(mapping),'project_id':pid,'material_recovery_included':has_material}
         finally:lease.close()
 
 

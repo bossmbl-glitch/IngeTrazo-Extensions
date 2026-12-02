@@ -100,6 +100,20 @@ class StableNameTests(unittest.TestCase):
         src=self.write(self.source);base=self.step(src);data=self.read(base);data[META][KEY]={'Shared':{'targets':[]}}
         with self.assertRaisesRegex(ValueError,'對應表'):self.step(src,self.write(data))
 
+    def test_truncated_material_name_collision_detected_on_first_sync_and_reload(self):
+        first_name, second_name = ("x" * 63 + suffix for suffix in ("a", "b"))
+        first = copy.deepcopy(self.source)
+        first["scene"]["materials"] = [{"name": first_name}]
+        for group in first["scene"]["groups"]:
+            group["faces"][0]["mat"] = first_name
+        baseline = self.step(self.write(first))
+        first["scene"]["materials"].append({"name": second_name})
+        first["scene"]["groups"][1]["faces"][0]["mat"] = second_name
+        incoming = self.write(first)
+        for previous in (None, baseline):
+            with self.subTest(previous=previous), self.assertRaisesRegex(MaterialConflict, "名稱截短"):
+                self.step(incoming, previous)
+
     def test_exclude_restore_keeps_dormant_name_targets(self):
         src=self.write(self.source);base=self.step(src)
         for policy in ({'A':'exclude','B':'exclude'},{},{'B':'hold'},{}):base=self.step(src,base,policy)
@@ -333,7 +347,8 @@ class BackupUiNewTests(unittest.TestCase):
         self.assertEqual(settings(self.project)['minutes'],7);self.assertFalse(panel.running)
 
 class WorkerIntegrationTests(unittest.TestCase):
-    def run_worker(self,fail_send=False,fail_checkpoint=False):
+    def run_worker(self,fail_send=False,fail_checkpoint=False,recovery=None,allow_fallback=False,
+                   expect_reapply_failure=False,reconnect=None,late_catalog=False):
         import importlib.util
         import types
         root=Path(__file__).resolve().parents[2]/'plugins/ingetrazo_d5_livesync'
@@ -343,7 +358,7 @@ class WorkerIntegrationTests(unittest.TestCase):
                          'faces':[],'edges':[],'materials':[{'name':'Shared'}]}}
         (session/'snapshot-00000001.igz').write_text(json.dumps(source))
         write_json(session/'owner.json',{'plugin':'ingetrazo_d5_livesync','parent_pid':123})
-        write_json(session/'config.json',{'d5_path':'fake','project_id':project.name,'project_directory':str(project),'duplicate_scan':False})
+        write_json(session/'config.json',{'d5_path':'fake','project_id':project.name,'project_directory':str(project),'duplicate_scan':False,'allow_source_material_fallback':allow_fallback,'explicit_material_reapply':recovery is not None,'skp_catalog_pending':late_catalog})
         write_json(session/'latest.json',{'revision':1,'file':'snapshot-00000001.igz','kind':'full','published_at':time.time(),'bytes':100})
         write_json(session/'control.json',{'allowed_revision':1})
         scene={};objects=[];fake_bpy=types.ModuleType('bpy');fake_bpy.data=SimpleNamespace(objects=objects,materials=[],collections=[],filepath='')
@@ -351,7 +366,14 @@ class WorkerIntegrationTests(unittest.TestCase):
         fake_bpy.app=SimpleNamespace(version_string='fake Blender')
         def save(**kwargs):
             Path(kwargs['filepath']).write_bytes(json.dumps(scene,sort_keys=True).encode());return {'FINISHED'}
-        fake_bpy.ops=SimpleNamespace(wm=SimpleNamespace(save_as_mainfile=save))
+        def open_bridge(filepath, **kwargs):
+            scene.clear()
+            scene.update(json.loads(Path(filepath).read_text()))
+        fake_bpy.ops=SimpleNamespace(wm=SimpleNamespace(save_as_mainfile=save,open_mainfile=open_bridge))
+        fake_addon=types.ModuleType('addon_utils');fake_addon.enable=lambda *args,**kwargs: object()
+        if recovery:
+            recovery.source = Path('original.skp')
+            recovery.surface_key = 'trial-surface'
         importer=Mock();importer.load.return_value={'objects':1,'faces':1,'meshes_built':0}
         fake_import=types.ModuleType('incremental');fake_import.IncrementalImporter=lambda:importer
         adapter=SimpleNamespace(version=(1,0,0,28),busy=lambda:False,state=lambda:'in-project',
@@ -359,15 +381,24 @@ class WorkerIntegrationTests(unittest.TestCase):
         adapter.send=Mock(side_effect=[RuntimeError('code 4'),{'official_return_code':0,'sync_mode':'full'}] if fail_send else [{'official_return_code':0,'sync_mode':'full'}])
         fake_adapter=types.ModuleType('d5_adapter');fake_adapter.D5Adapter=lambda *args,**kwargs:adapter
         paths=list(sys.path)
-        with patch.dict(sys.modules,{'bpy':fake_bpy,'incremental':fake_import,'d5_adapter':fake_adapter}):
+        with patch.dict(sys.modules,{'bpy':fake_bpy,'incremental':fake_import,'d5_adapter':fake_adapter,
+                                     'addon_utils':fake_addon}):
             spec=importlib.util.spec_from_file_location('test7_worker_runtime',root/'worker.py');worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
             clock=[0.]
             def mono():clock[0]+=.3;return clock[0]
-            worker.time=SimpleNamespace(monotonic=mono,perf_counter=time.perf_counter,time=time.time,sleep=lambda seconds:None)
+            def wait(seconds):
+                if late_catalog:
+                    from ingetrazo_d5_livesync.skp_material_names import CATALOG_FILE
+                    importer.load.assert_called_once()
+                    adapter.send.assert_not_called()
+                    write_json(session/CATALOG_FILE,{'status':'read'})
+            worker.time=SimpleNamespace(monotonic=mono,perf_counter=time.perf_counter,time=time.time,sleep=wait)
             loops=[0]
+            active_session=session
             def alive(pid):
                 loops[0]+=1
-                return loops[0]<200 and not (session/'status.json').exists() or (loops[0]<200 and json.loads((session/'status.json').read_text()).get('acknowledged_revision',0)<1)
+                return loops[0]<200 and (not (active_session/'status.json').exists() or
+                       json.loads((active_session/'status.json').read_text()).get('acknowledged_revision',0)<1)
             worker.parent_alive=alive
             import bridge_backups as top_b
             real=top_b.finish_checkpoint;calls=[]
@@ -375,13 +406,103 @@ class WorkerIntegrationTests(unittest.TestCase):
                 calls.append(1)
                 if fail_checkpoint and len(calls)==1:raise OSError('marker write interrupted')
                 return real(*args)
-            with patch.object(top_b,'finish_checkpoint',side_effect=finish):worker.main(session)
+            from material_recovery import MaterialRecovery
+            with patch.object(top_b,'finish_checkpoint',side_effect=finish), patch.object(
+                MaterialRecovery, 'load', return_value=recovery
+            ) as load:
+                if expect_reapply_failure:
+                    with self.assertRaisesRegex(RuntimeError, '重新套用未完成'):
+                        worker.main(session)
+                else:
+                    worker.main(session)
+                self.assertEqual(load.call_count, int(recovery is not None))
+                if reconnect is not None:
+                    resume=base/'resume';resume.mkdir()
+                    for name in ('snapshot-00000001.igz','owner.json','config.json','control.json'):
+                        (resume/name).write_bytes((session/name).read_bytes())
+                    if reconnect == 'changed':
+                        source['scene']['groups'][0]['name']='changed root'
+                        (resume/'snapshot-00000001.igz').write_text(json.dumps(source))
+                    manifest=json.loads((session/'latest.json').read_text())
+                    manifest['sync_decision']={'reason':'requested_full_update' if reconnect=='forced' else 'first_full_sync'}
+                    write_json(resume/'latest.json', manifest)
+                    loops[0]=0
+                    active_session=resume
+                    adapter.send.side_effect=None
+                    adapter.send.return_value={'official_return_code':0,'sync_mode':'full'}
+                    worker.main(resume)
+                    self.assertEqual(load.call_count,0)
+                    resume_events=[json.loads(row) for row in (resume/'sync-events.jsonl').read_text().splitlines()]
+                    self.assertEqual(any(r['event']=='confirmed_scope_reused' for r in resume_events),reconnect=='hit')
+                    self.assertTrue(any(r['event']=='revision_confirmed' for r in resume_events))
         sys.path[:]=paths
         events=[json.loads(line) for line in (session/'sync-events.jsonl').read_text().splitlines()]
         state=json.loads((session/'status.json').read_text())
-        self.assertEqual(state['acknowledged_revision'],1)
-        self.assertEqual(importer.load.call_count,1)
+        self.assertEqual(state['acknowledged_revision'], 0 if expect_reapply_failure else 1)
+        self.assertEqual(importer.load.call_count,2 if reconnect in ('forced','changed') else 1)
+        if expect_reapply_failure:
+            self.assertEqual(state['phase'], 'error')
+        elif recovery:
+            self.assertEqual(state['phase'], 'reapply_complete')
         return adapter,events,project
+
+    def test_reconnect_reuses_exact_scope_and_still_sends_to_d5(self):
+        for reconnect in ('hit','forced','changed'):
+            with self.subTest(reconnect=reconnect):
+                adapter,_,_=self.run_worker(reconnect=reconnect)
+                self.assertEqual(adapter.send.call_count,2)
+                self.assertTrue(adapter.send.call_args.kwargs['initial'])
+
+    def test_worker_sends_partial_legacy_and_records_success_with_warnings(self):
+        recovery=SimpleNamespace(generic=True,public=False,check_ready_to_send=Mock(),
+                                 apply=Mock(return_value=['Wood']),matched_materials={'Wood':'D5 Wood'},
+                                 migration_issues={'Glass':'無法確認面分配'},match_evidence={})
+        adapter,_,project=self.run_worker(recovery=recovery)
+        adapter.send.assert_called_once()
+        report=json.loads((project.parents[1]/'session'/'legacy-material-match.json').read_text())
+        self.assertEqual(report['stage'],'confirmed_with_warnings')
+        self.assertTrue(report['source_material_fallback_authorized'])
+        self.assertEqual(report['matched'],recovery.matched_materials)
+        self.assertEqual(report['unresolved'],recovery.migration_issues)
+        stored=json.loads((project/'reapply-last-confirmed.json').read_text())
+        self.assertEqual(stored['stage'],'confirmed_with_warnings')
+        from ingetrazo_d5_livesync.perf_diagnostics import export_bundle
+        from zipfile import ZipFile
+        diagnosis=project/'diagnosis.zip'
+        export_bundle(None,diagnosis,'{}',project=project)
+        with ZipFile(diagnosis) as archive:
+            self.assertEqual(json.loads(archive.read('reapply-last-confirmed.json')),stored)
+
+    def test_first_transfer_prepares_igz_before_skp_index_is_ready(self):
+        recovery=SimpleNamespace(generic=True,public=False,check_ready_to_send=Mock(),
+                                 apply=Mock(return_value=['Wood']),matched_materials={'Wood':'D5 Wood'},
+                                 migration_issues={},match_evidence={})
+        sender,_,_=self.run_worker(recovery=recovery,late_catalog=True)
+        self.assertEqual(recovery.skp_catalog,{'status':'read'})
+        recovery.apply.assert_called_once()
+        sender.send.assert_called_once()
+
+    def test_worker_submits_every_source_material_when_no_d5_appearance_matches(self):
+        recovery = SimpleNamespace(generic=True, public=False, check_ready_to_send=Mock(),
+                                   apply=Mock(return_value=[]), matched_materials={},
+                                   migration_issues={'Glass': '無法確認面分配'},
+                                   match_evidence={'source_fallback_faces': 1})
+        adapter, _, project = self.run_worker(recovery=recovery)
+        adapter.send.assert_called_once()
+        report = json.loads((project.parents[1]/'session'/'legacy-material-match.json').read_text())
+        self.assertEqual(report['stage'], 'confirmed_with_warnings')
+        self.assertTrue(report['source_material_fallback_authorized'])
+        self.assertEqual(report['unresolved'], recovery.migration_issues)
+        self.assertEqual(report['evidence']['source_fallback_faces'], 1)
+        self.assertTrue((project/'bridge.blend').exists())
+
+    def test_explicit_reapply_failure_does_not_retry_sdk_send(self):
+        recovery = SimpleNamespace(generic=True, public=False, check_ready_to_send=Mock(),
+                                   apply=Mock(return_value=[]), matched_materials={},
+                                   migration_issues={}, match_evidence={})
+        adapter, _, _ = self.run_worker(fail_send=True, recovery=recovery, expect_reapply_failure=True)
+        adapter.send.assert_called_once()
+        adapter.recover_connection.assert_not_called()
 
     def test_sdk_retry_reuses_prepared_model_and_resets_only_after_ready(self):
         adapter,events,project=self.run_worker(fail_send=True)

@@ -13,8 +13,10 @@ def layer_visibility(scene):
             for row in scene.get('layers',[]) or [] if isinstance(row,dict) and isinstance(row.get('name'),str)}
 
 
-def stamp_groups(groups,scene,preserve=False):
-    groups=copy.deepcopy(groups);layers=layer_visibility(scene)
+def stamp_groups(groups,scene,preserve=False,*,in_place=False):
+    if not in_place:
+        groups=copy.deepcopy(groups)
+    layers=layer_visibility(scene)
     frozen=preserve and scene.get(VERSION_KEY)==1
     def walk(nodes,parent=True):
         for group in nodes:

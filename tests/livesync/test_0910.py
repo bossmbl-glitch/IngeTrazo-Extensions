@@ -124,6 +124,43 @@ class LiveSyncTests(unittest.TestCase):
         self.assertEqual(session.revision,1);self.assertFalse(session.pending)
         self.assertEqual((session.directory/'latest.json').read_bytes(),manifest)
 
+    def test_unchanged_legacy_lights_skip_but_light_edit_exports(self):
+        from ingetrazo_d5_livesync.light_data import KEY
+        self.s.plugin_data[KEY] = {'d5_proxy_ids': ['a' * 32]}
+        session, _ = self.session()
+        def forbidden(*args):
+            self.fail('Unchanged lights triggered an export')
+        self.assertEqual(session.publish(self.s, forbidden)['kind'], 'skipped')
+        self.s.plugin_data[KEY]['d5_proxy_ids'].append('b' * 32)
+        self.assertEqual(session.publish(self.s, save_scene)['kind'], 'full')
+
+    def test_oversized_placement_archive_streams_geometry_without_priming(self):
+        from zipfile import ZipFile, ZIP_DEFLATED
+        from ingetrazo_d5_livesync.motion_delta import prepare_patch, archive_hash
+        baseline=self.directory/'baseline.igz'
+        result=self.directory/'moved.igz'
+        before=[1.,0,0,0,0,1.,0,0,0,0,1.,0,0,0,0,1.]
+        after=before.copy()
+        after[12]=2
+        document={'scene':{'groups':[{'_bridge_scope_key':'root','xform':before}]}}
+        geometry=b'geometry' * 10000
+        with ZipFile(baseline,'w',compression=ZIP_DEFLATED) as archive:
+            archive.writestr('document.json',json.dumps(document))
+            archive.writestr('geom/mesh.bin',geometry)
+        cache=PatchCache()
+        cache.limit=1
+        digest=archive_hash(baseline)
+        cache.prime(baseline,digest)
+        self.assertIsNone(cache.members)
+        motion={'protocol':1,'base_revision':1,'base_model_sha256':digest,
+                'changes':[{'key':'root','root_layer':'Layer 0','before':before,'after':after}]}
+        updates,_=prepare_patch(baseline,motion,1,result,cache)
+        self.assertEqual(updates,[('root',before,after)])
+        with ZipFile(result) as archive:
+            self.assertEqual(archive.read('geom/mesh.bin'),geometry)
+            self.assertEqual(json.loads(archive.read('document.json'))['scene']['groups'][0]['xform'],after)
+        self.assertIsNone(cache.members)
+
     def test_manual_full_bypasses_skip(self):
         session,state=self.session()
         self.assertEqual(session.publish(self.s,save_scene,force_full=True)['kind'],'full')

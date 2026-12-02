@@ -6,6 +6,35 @@ ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
 from transport import write_json
 
+
+def public_recovery_confirmed(bpy, config):
+    from bridge_backups import STATE, digest, read_json, validate_state
+    from fs_paths import Path as BridgePath
+    from material_recovery import (PROFILE_NAME, PUBLIC_ARCHIVE_SHA256, public_scene_confirmed, read_profile)
+
+    try:
+        project = BridgePath(config['project_directory'])
+        if project.name != config['project_id']:
+            return False
+        _, archive_hash, _ = read_profile(project / PROFILE_NAME)
+        if archive_hash != PUBLIC_ARCHIVE_SHA256:
+            return False
+        state = validate_state(project, read_json(project / STATE), files=False)
+        blend = project / 'bridge.blend'
+        scope = project / state['scope_file']
+        if not blend.is_file() or not scope.is_file():
+            return False
+        if state.get('public_recovery_sha256') == archive_hash:
+            return True
+        # Older builds saved the material marker inside the acknowledged BLEND.
+        if digest(blend) != state['blend_sha256']:
+            return False
+        opened = bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False, use_scripts=False)
+        return opened == {'FINISHED'} and public_scene_confirmed(bpy.context.scene, project.name, scope.name)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        return False
+
+
 def check(directory):
     report={'ok':False,'python':platform.python_version()}
     try:
@@ -40,6 +69,8 @@ def check(directory):
             adapter=D5Adapter(config['d5_path'],addon=addon)
             adapter.close()
             report['adapter_initialized']=True
+        if config.get('public_recovery_project'):
+            report['public_recovery_confirmed']=public_recovery_confirmed(bpy,config)
         report.update(ok=True,message=f'Blender {runtime} 與官方 D5 Sync 載入檢查通過。')
     except Exception as error:
         report.update(message=str(error),traceback=traceback.format_exc())
