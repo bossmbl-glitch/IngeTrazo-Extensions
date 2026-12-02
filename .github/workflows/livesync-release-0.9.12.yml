@@ -1,0 +1,59 @@
+name: Publish LiveSync 0.9.12
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: livesync-release-0.9.12
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: livesync-v0.9.12
+          persist-credentials: false
+      - name: Verify and build the tagged package
+        run: python3 04_D5LiveSync/releases/0.9.12/build_release.py --output dist
+      - name: Verify the approved draft, upload its assets, and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=livesync-v0.9.12
+          release=465741828
+          notes=04_D5LiveSync/releases/0.9.12/RELEASE_NOTES.md
+          endpoint="repos/$GH_REPO/releases/$release"
+          gh api "$endpoint" > "$RUNNER_TEMP/release.json"
+          jq -e --arg tag "$tag" '.tag_name == $tag and .name == "IngeTrazo D5 LiveSync 0.9.12"' "$RUNNER_TEMP/release.json"
+          python3 - "$notes" "$RUNNER_TEMP/release.json" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          notes = Path(sys.argv[1]).read_text()
+          release = json.loads(Path(sys.argv[2]).read_text())
+          if notes.strip() != release["body"].strip():
+              raise SystemExit("Draft text differs from the approved release notes")
+          PYTHON
+          for file in dist/IngeTrazo-D5-LiveSync-0.9.12.zip dist/IngeTrazo-D5-LiveSync-0.9.12.zip.sha256; do
+            asset=${file##*/}
+            match=$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/release.json")
+            if [[ -z "$match" ]]; then
+              gh release upload "$tag" "$file"
+            fi
+            digest=$(sha256sum "$file" | cut -d' ' -f1)
+            gh api "$endpoint" --jq '.assets' | jq -e --arg name "$asset" --arg digest "sha256:$digest" 'any(.[]; .name == $name and .state == "uploaded" and .digest == $digest)'
+          done
+          if [[ "$(jq -r '.draft' "$RUNNER_TEMP/release.json")" == true ]]; then
+            gh release edit "$tag" --draft=false --latest=false
+          fi
+          gh api "$endpoint" --jq '.html_url'
