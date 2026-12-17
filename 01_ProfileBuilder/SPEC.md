@@ -1,13 +1,19 @@
 # 快速輪廓生成器｜功能規格
 
 ## 2026-12-17 靜態盤點基準
-- `PB-01`：develop **2.2.4**；可確認正式發布：2.2.5；狀態：正式版已發布；develop 較舊。
+- `PB-01`：develop **2.2.5**；可確認正式發布：2.2.5；狀態：正式版已發布；develop 已同步 main 的套件與發行檔。
 - 實際原始碼：[入口原始碼](../plugins/ingetrazo_profile_builder_v0_1/__init__.py)。
 - main 2.2.5：[入口](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/blob/10aff3805502536c0b22f03e0793ac2f3b5a006b/plugins/ingetrazo_profile_builder_v0_1/__init__.py)、[Release](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/releases/tag/profile-builder-v2.2.5)。
 - 證據：[入口原始碼](../plugins/ingetrazo_profile_builder_v0_1/__init__.py)；[原操作說明](../plugins/ingetrazo_profile_builder_v0_1/README_zh_TW.txt)；[歷史原始碼盤點](../INSTALLED_PLUGINS_AUDIT.md)（2026-11-12，非當前驗收）。 若發行包與 develop 不同，以下明示跨版摘要；未核對完整目標程式前不得用發行功能推定舊版已存在。
 
 ## 已確認功能（來源文件／入口；非本次功能測試）
 滑鼠繪製、沿路徑／面外框、踢腳、固定牆面線板、剖面圖庫、暫存剖面、連續蓋印；2.2.5 另有直接路徑編輯、倒／圓角、鎖點、整框尺寸和複製。
+
+## v2.2.5 方向與路徑
+
+- 固定牆面採立放剖面。左上基準、0°、由左往右繪製時向下延伸。舊物件依保存規則重建，踢腳維持原方向。兩模式均有示意圖。
+- 選取可重建的頂層線板後編輯路徑。拖動節點或整段、插點、鎖點、改整框尺寸或複製編輯。等退縮倒角與相切圓角使用 cm，圓角 2～64 段，預設 8 段。
+- 取消捨棄未套用的路徑。完成重建須保留群組識別、位置、材質與標籤，支援模型復原及重做。詳見[累積規格](releases/v2.2.5/CHANGELOG.md)。
 
 ## 既有操作
 選單面→＋立即載入；沿路徑或滑鼠生成；需要保留才另存圖庫；2.2.5 選線板→編輯路徑→完成。
@@ -18,7 +24,7 @@
 
 ## 未實作與待確認需求
 - 本次沒有新增功能需求或實作。僅有來源明確標示未支援、非目標或待驗者不視為已完成。
-- 待確認：develop 2.2.4 與 main 2.2.5 不一致；2.2.5 Windows、真實吸附及大型專案待驗。
+- 待確認：2.2.5 Windows、真實吸附及大型專案待驗。
 - 既往曾實作但最新狀態不明的功能需以當前分支／包及任務驗收核對。不根據歷史對話推定。
 
 ## 既有詳細規格與歷史（原樣保存；版號是當時的基準）

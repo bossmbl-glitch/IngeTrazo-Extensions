@@ -14,7 +14,7 @@
     
 | ID／中文名稱 | 英文識別／程式入口（相對根目錄） | develop 來源 | 已確認正式發布 | 類別與開發狀態 |
 |---|---|---|---|---|
-| PB-01 [快速輪廓生成器](../01_ProfileBuilder/README.md) | `plugins/ingetrazo_profile_builder_v0_1/__init__.py` | 2.2.4 | 2.2.5 | 建模／掃掠；正式版已發布；develop 較舊 |
+| PB-01 [快速輪廓生成器](../01_ProfileBuilder/README.md) | `plugins/ingetrazo_profile_builder_v0_1/__init__.py` | 2.2.5 | 2.2.5 | 建模／掃掠；正式版已發布；develop 已同步 |
 | INT-01 [萊姆整合工具箱](../02_IntegratedTools/README.md) | `plugins/lime_integrated_tools_ingetrazo.py` | 0.19.0 | 1.0.0（發行分支封存） | 綜合建模；已發布 1.0.0；develop/main 入口仍 0.19.0；部分子功能實驗性 |
 | DOOR-01 [櫃門片樣式工具](../03_CabinetDoor/README.md) | `plugins/one_degree_cabinet_door.py` | 1.25.1 | 待確認 | 門片／參數模型；原始碼已備份／歷史工具，獨立使用狀態待確認 |
 | D5-01 [D5 LiveSync](../04_D5LiveSync/README.md) | `plugins/ingetrazo_d5_livesync/__init__.py` | 0.9.12 | 0.9.12 | 渲染同步；正式已發布；首次移轉實機待驗 |
@@ -41,7 +41,7 @@
 ## 核對功能及已知問題
 | ID | 已確認主要功能／版本界線 | 問題及待驗 |
 |---|---|---|
-| PB-01 | 滑鼠繪製、沿路徑／面外框、踢腳、固定牆面線板、剖面圖庫、暫存剖面、連續蓋印；2.2.5 另有直接路徑編輯、倒／圓角、鎖點、整框尺寸和複製。 | develop 2.2.4 與 main 2.2.5 不一致；2.2.5 Windows、真實吸附及大型專案待驗。 [詳細](../01_ProfileBuilder/KNOWN_ISSUES.md) |
+| PB-01 | 滑鼠繪製、沿路徑／面外框、踢腳、固定牆面線板、剖面圖庫、暫存剖面、連續蓋印；2.2.5 另有直接路徑編輯、倒／圓角、鎖點、整框尺寸和複製。 | 2.2.5 Windows、真實吸附及大型專案待驗。 [詳細](../01_ProfileBuilder/KNOWN_ISSUES.md) |
 | INT-01 | 17 個既有子功能分區，包含參數櫃體、FFD、Lathe、地板、門組、百葉、定位、上色、配件。1.0.0 發行包另含窗型、統一庫、面板放置、批次櫃體與 40 項操作優化。 | 1.0.0 封存於 release/toolbox-v1.0.0；Windows GPU、顯示縮放及 PowerShell 安裝待驗，勿誤用 plugins/ 舊版。 [詳細](../02_IntegratedTools/KNOWN_ISSUES.md) |
 | DOOR-01 | 058、鄉村、玻璃格子、門框、口框、線板框、門檻、取手、層板、燈條、吊衣桿、空櫃及百葉；四／六點縮放。 | 0.5.11 核心／離線 Qt 有歷史驗證；0.6.0 原生視窗與整合工具箱並行狀態待確認，備份副本不可當第二套。 [詳細](../03_CabinetDoor/KNOWN_ISSUES.md) |
 | D5-01 | IngeTrazo→背景 Blender→官方 D5 Sync；局部／完整同步、圖層正常／hold／排除、具名材質關聯、橋接備份／還原／移機、D5A＋原 SKP 舊案材質移轉、同步診斷。 | 0.9.12 首次移轉、重連後 D5 調材質繼承、維修孔及實際總時間待 Windows/D5 實機核對。 [詳細](../04_D5LiveSync/KNOWN_ISSUES.md) |
@@ -67,7 +67,7 @@
 
 ## 正式／封存／試驗性分類與分支漂移
 - 正式公開 Release 5 筆：Quick Profile 2.2.5、Toolbox 1.0.0、LiveSync 0.9.10/0.9.11/0.9.12（後三為同一套件）；Quick Profile 2.2.3/2.2.4 另有既存正式版管理紀錄。不能按包或 tag 重複計數。發布紀錄中的實機限制照錄。
-- **PB-01：** develop 2.2.4、main 2.2.5；2.2.5 有新直接編輯路徑。開發前核對來源分流、不得覆蓋新版：[main 2.2.5 固定提交](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/tree/10aff3805502536c0b22f03e0793ac2f3b5a006b/plugins/ingetrazo_profile_builder_v0_1)。
+- **PB-01：** develop 已同步 v2.2.5，含直接編輯路徑。來源為 [main 2.2.5 固定提交](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/tree/10aff3805502536c0b22f03e0793ac2f3b5a006b/plugins/ingetrazo_profile_builder_v0_1)。
 - **INT-01：** develop/main 的 plugins 入口是 0.19.0；1.0.0 封存在 [發行分支特定提交](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/tree/d471df4e4c52b7fe91d65f81f2daff305c7cf335/02_CabinetBuilder/releases/1.0.0/package)。develop 下 `02_CabinetBuilder/releases/1.0.0/RELEASE_NOTES.md` 是發行文案、不是獨立套件。發行分支內包的主檔標 1.0.0，同層資源需成組；不能直接改 0.19.0 假裝已修改 1.0.0。未授權移植/合併，保留原狀。詳 [17 子功能及封存擴充](../02_IntegratedTools/FEATURE_INDEX.md)。
 - **D5-01：** develop/main 都是 0.9.12。已發布 0.9.12，首次舊案材質移轉及重連情境待實機；採副本驗收。舊移機說明標 0.5.0、管理文件曾標 0.9.9、0.9.11，為歷史紀錄。
 - **來源標示修正（只管理文件）：** ROT-01 0.3.1、ISO-01 1.0.0（入口 docstring），不能擅自升版。VENT-01 0.2.0、IMPORT-01 0.5.1、FIX-01/02 0.1.0 為來源標示試用／測試；MAX 為實驗性。其他無可核實正式發行證據或完整驗收資料者標來源存在／待確認。

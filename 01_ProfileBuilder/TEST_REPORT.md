@@ -1,3 +1,10 @@
+# 快速輪廓生成器 v2.2.5｜develop 同步驗證（2026-12-17）
+
+- PB-01-T01 通過。以 git diff 比對 main `10aff3805502536c0b22f03e0793ac2f3b5a006b`，套件 134 個追蹤檔及 releases 全部一致。正式 ZIP 通過 sha256sum -c SHA256SUMS.txt。
+- PB-01-T02 共 41 支，40 通過、0 失敗、1 略過。Linux／Python 3.12、PySide6-Essentials 6.12.1、NumPy 2.5.5、離屏 Qt，使用 IngeTrazo 0.6.0 核心 e61132a7f8a098ca77fb6b0e7cac488c1bd410cb。
+- PYTHONPATH 加入宿主根目錄及本庫 plugins，設定 QT_QPA_PLATFORM=offscreen，在套件目錄逐一執行 python test_*.py。test_v17.py 需缺少的歷史 v1.6 ZIP，未執行。首次環境尚未解壓完整，13 支無法匯入模組，以上為解壓完成後全套重跑結果。
+- PB-01-T03、T04 未執行。尚待 Windows x64 實機與使用者模型驗收，本次未重新發布。
+
 # 快速輪廓生成器 v2.2.4｜測試報告
 
 ## 自動化結果
