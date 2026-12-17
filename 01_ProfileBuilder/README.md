@@ -1,28 +1,22 @@
 # 快速輪廓生成器
 
-- **管理 ID：** PB-01
-- **目前正式版：** v2.2.4（2026-11-12，使用者已驗收）
-- **前一正式版：** v2.2.3（已驗收、已發布）
-- **目標平台：** Windows x64 / IngeTrazo 0.6.0 / Python
-- **程式目錄：** `plugins/ingetrazo_profile_builder_v0_1/`（目錄名稱維持相容，不代表版本仍為 v0.1）
-- **單位：** 使用偏好 cm；現有寬高／偏移／剖面資料使用 mm，模型內部使用公尺。
+- 管理 ID：`PB-01`；類別：建模／掃掠
+- develop 原始碼可確認版本：**2.2.4**（2026-12-17 盤點）
+- 已可確認正式發布／獨立 Release：2.2.5
+- 狀態：正式版已發布；develop 較舊。實機安裝版本不能從 Git 推定。
+- 功能摘要：滑鼠繪製、沿路徑／面外框、踢腳、固定牆面線板、剖面圖庫、暫存剖面、連續蓋印；2.2.5 另有直接路徑編輯、倒／圓角、鎖點、整框尺寸和複製。
 
-## 正式版下載與安裝
+## 實際程式與相依來源
+- `plugins/ingetrazo_profile_builder_v0_1/`
+- 入口：[入口原始碼](../plugins/ingetrazo_profile_builder_v0_1/__init__.py)。
+- main 2.2.5：[入口](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/blob/10aff3805502536c0b22f03e0793ac2f3b5a006b/plugins/ingetrazo_profile_builder_v0_1/__init__.py)、[Release](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/releases/tag/profile-builder-v2.2.5)。
 
-[下載 v2.2.4 正式版及查看安裝說明](releases/v2.2.4/README.md)。
+## 安裝與操作
+Windows 先儲存模型、關閉 IngeTrazo，備份原外掛（及適用的資料庫／設定／橋接資料）至 plugins 外。使用目標版本既有安裝包，保持入口及同相對位置資產，放入 `%APPDATA%\IngeTrazo\plugins\`；重啟確認版本及選單。不要把管理目錄或歷史副本當成新外掛，也不因此更新宿主或外掛。；[原操作說明](../plugins/ingetrazo_profile_builder_v0_1/README_zh_TW.txt)。
 
-選取單一無孔平面後按「＋」，可立即使用暫存剖面，不需先命名。需要保存時，使用「進階設定 → 另存剖面到資料庫」。上方磁碟片仍用於儲存個別參數。
+選單面→＋立即載入；沿路徑或滑鼠生成；需要保留才另存圖庫；2.2.5 選線板→編輯路徑→完成。
 
-暫存剖面不自動進入圖庫；未另存也未生成物件的剖面不跨程式啟動保存。生成物件內嵌剖面資料，可隨專案保存、再吸取及編輯。
-
-## 文件
-
-- [規格](SPEC.md)
-- [版本紀錄](CHANGELOG.md)
-- [已知限制](KNOWN_ISSUES.md)
-- [測試報告](TEST_REPORT.md)
-- [原始碼位置](SOURCE_REFERENCE.md)
-
-## 後續開發
-
-先討論，使用者明確要求實作才修改。新功能先交測試包，使用者驗收成功後整理正式版，並同步 GitHub main 的程式、文件與正式安裝包。保留歷史正式版與測試紀錄。
+## 管理文件
+- [功能規格](SPEC.md) · [版本紀錄](CHANGELOG.md) · [已知問題](KNOWN_ISSUES.md) · [測試規格](TESTS.md) · [歷史測試報告](TEST_REPORT.md) · [來源對照](SOURCE_REFERENCE.md)
+- 來源：[入口原始碼](../plugins/ingetrazo_profile_builder_v0_1/__init__.py)；[原操作說明](../plugins/ingetrazo_profile_builder_v0_1/README_zh_TW.txt)；[歷史原始碼盤點](../INSTALLED_PLUGINS_AUDIT.md)（2026-11-12，非當前驗收）。
+- 最先確認版本差異，未指定需求保持討論模式。詳細安裝包／驗證狀態待核對者不可推定正式。

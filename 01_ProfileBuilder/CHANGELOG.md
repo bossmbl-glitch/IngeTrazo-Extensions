@@ -1,3 +1,35 @@
+# 快速輪廓生成器｜累計版本紀錄
+
+本文件整理可查證的版本及更新來源，不更新實際版號或發布；2026-12-17 僅文件管理。「來源可查」不等於已驗收。
+    
+### 2.2.4（儲存庫來源基準，非本次發布）
+- 版本：2.2.4
+- 發行類型：正式版已發布；develop 較舊
+- 日期：2026-11-12 既有發布
+- 新增功能：未能單獨確認逐版差異者不推定；本版本可查功能：滑鼠繪製、沿路徑／面外框、踢腳、固定牆面線板、剖面圖庫、暫存剖面、連續蓋印；2.2.5 另有直接路徑編輯、倒／圓角、鎖點、整框尺寸和複製。
+- 功能調整／BUG 修正：詳下方歷史來源。
+- 已知問題：develop 2.2.4 與 main 2.2.5 不一致；2.2.5 Windows、真實吸附及大型專案待驗。
+- 測試及驗收狀態：v2.2.4：34 支通過、1 支略過、使用者確認測試版 1；v2.2.5：40 支通過、1 支略過，Windows 全情境待驗。見原 TEST_REPORT 與 main CHANGELOG。
+- 來源：[入口原始碼](../plugins/ingetrazo_profile_builder_v0_1/__init__.py)；[原操作說明](../plugins/ingetrazo_profile_builder_v0_1/README_zh_TW.txt)；[歷史原始碼盤點](../INSTALLED_PLUGINS_AUDIT.md)（2026-11-12，非當前驗收）。
+
+## 可追溯歷史（來源保留原日期／類型）
+- v1.0–1.5：README 歷史段落；v1.6–2.2.4 各版逐版記錄於 [完整版本更新紀錄](../plugins/ingetrazo_profile_builder_v0_1/完整版本更新紀錄.txt)。v0.1.0–0.9 明確缺逐版資料，不補造。
+- v2.2.5 Test1–6 與正式版（2026-11-24 至 25）：[main 固定提交的完整逐版紀錄](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/blob/10aff3805502536c0b22f03e0793ac2f3b5a006b/01_ProfileBuilder/CHANGELOG.md)，正式版 [Release](https://github.com/bossmbl-glitch/IngeTrazo-Extensions/releases/tag/profile-builder-v2.2.5)。
+- v2.2.5 已發布；增加立放壁板方向、直接路徑編輯、拖曳與精確尺寸、倒圓角、整框、鎖點等；40 支通過、1 支因歷史 ZIP 缺失略過（歷史記錄）；Windows 全情境待驗。develop 仍為 2.2.4，不得當作 2.2.5 開發基準。；[原操作說明](../plugins/ingetrazo_profile_builder_v0_1/README_zh_TW.txt)
+
+## 後續每版統一格式
+- 版本：
+- 發行類型（測試／正式／BUG 修正）：
+- 日期：
+- 新增功能：
+- 功能調整：
+- BUG 修正：
+- 已知問題：
+- 測試及驗收狀態（環境／證據／未執行）：
+- Git SHA、安裝包／回復：
+
+## 既有完整管理歷史（保留原內容；其中狀態為當時記錄）
+
 # 快速輪廓生成器｜版本更新紀錄
 
 ## v2.2.4 正式版 — 2026-11-12

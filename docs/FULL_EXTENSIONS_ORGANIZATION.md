@@ -1,3 +1,5 @@
+> **2026-12-17 管理提示：** 下方為 2026-11-12 分類快照（歷史數量、版本及建議保留）。目前完整版本及管理位置請以 [EXTENSIONS_INDEX.md](EXTENSIONS_INDEX.md) 為入口；SOURCE_FILE_MAP.csv 亦為歷史逐檔映射，不能取代目前 Git tree。既有 02_CabinetBuilder 現為 1.0.0 發行紀錄，不另算套件；不得復建舊索引或刪除／搬動。分支操作以 AGENTS 及 DEVELOPMENT_WORKFLOW 為準。
+
 # IngeTrazo 全套件分類與長期開發索引
 
 **版本：** 分類方案 1.0（2026-11-12）  
@@ -64,4 +66,3 @@ PB-01 已於 2026-11-12 更新至使用者驗收的 v2.2.4；該列檔案數為�
 - `develop`：整理文件及日常測試；修改程式建議從 develop 另開功能分支。
 - `AGENTS.md`：根目錄全域開發規範，保留原有內容不要覆蓋。
 - 本包沒有 `AGENTS.md`、`.gitignore`、`docs/EXTENSIONS_INDEX.md`，不會覆蓋你的舊文件。
-

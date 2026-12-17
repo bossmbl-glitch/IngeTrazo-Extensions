@@ -1,68 +1,39 @@
-# IngeTrazo Extensions - AI Development Rules
+# IngeTrazo-Extensions — Codex 開發規範
 
-## Development Environment
-- Target application: IngeTrazo 0.6.0
-- Operating system: Windows x64
-- Default units: cm
-- Interface language: Traditional Chinese
-- Do not assume SketchUp Ruby API compatibility.
-- Inspect the IngeTrazo source code and available APIs before implementation.
+## 1. 共同原則
+- 開發及相容目標以 IngeTrazo 0.6.0 / Windows x64 為基準，實作前核對目標宿主及實際 Python API，不假定 SketchUp Ruby API 相容。
+- 使用者尺寸輸入以 cm 為原則，介面／操作文件使用繁體中文；保留現有 mm、m 或舊資料格式的相容性，禁止只改單位標示。
+- 保留既有功能、操作、幾何／尺寸／變換、群組及元件、材質、圖層、快捷鍵、工具列、設定及資料庫格式。僅修改授權範圍；相依套件或共用模組的額外修改須先說明並取得確認。
+- 原程式在 `plugins/`（部分正式版本另見索引指出的封存來源）；不可擅自搬移、拆分、刪除或改名，保留授權與資產相對位置。不提交秘密、私人憑證或模型私料。
 
-## Development Rules
-- Do not modify code unless the user explicitly requests implementation.
-- Preserve existing working functionality.
-- Do not change model geometry, materials, groups, layers, or transforms unless requested.
-- Keep each extension in its own directory.
-- Maintain version history and CHANGELOG.md for every extension.
-- Keep trial and release builds separate when applicable.
-- Never claim a bug is fixed without reporting the actual tests performed.
-- Avoid unrelated refactoring during bug fixes.
+## 2. 簡化任務指令與預設執行流程
+使用者只要說明簡短需求即可，不必提供完整模板或重複要求讀取規範、規格、程式碼。Codex 自行整理 [任務模板](docs/TASK_TEMPLATE.md)，依序：
+1. 辨識目標套件及任務類型（不明預設需求討論）。
+2. 讀 [套件索引](docs/EXTENSIONS_INDEX.md)，定位相應管理文件、實際版本及程式入口。
+3. 讀目標 SPEC、KNOWN_ISSUES、必要 CHANGELOG、TESTS、任務接續紀錄及與需求相關的程式碼；整合工具箱先讀 FEATURE_INDEX 及目標子功能。
+4. 理解需求及已確認現有功能；核對所用分支、來源版本及必要 API。
+5. 確認目標、目的、允許／禁止範圍、共用相依／影響、預期結果與測試條件。
+6. 提出清楚的實作計畫及驗收條件。
+7. 只詢問關鍵且無法從現有資料決定的問題；已確認且明確的需求不得重複詢問。
+8. 等待使用者授權實作；若本次訊息已明確授權相同範圍，毋須再次索取實作授權。
 
-## Testing and Release
-- Test nested groups, overlapping geometry, face generation, materials, undo/redo, and error handling where applicable.
-- Distinguish automated tests from real IngeTrazo application tests.
-- Do not mark a release as verified without application-level testing.
-- Document known limitations and unresolved problems.
-- Require user approval before publishing a formal release.
+預設為討論模式：允許讀取、分析、規劃及擬定驗收；禁止修改程式、升版、打包或發布。只有「實作」「修改」「做給我」等明確授權才開發。經授權的文件管理只能改指定文件，並非功能實作授權。已要求的唯讀檢查與本地檔案修改可先行；Git/GitHub 變更另依第 4 節。
 
-## Git Workflow
-- 以下流程適用於本儲存庫內所有子專案與外掛。
-- 使用者負責提出想法、需求與驗收；AI 負責程式開發及 GitHub 操作，不要求使用者自行操作 GitHub。
-- 開發前先閱讀現有程式、釐清需求並說明預計修改的內容；需求不明確時先詢問使用者。
-- `develop` 是持續開發與測試的主線；`main` 是經使用者驗收並批准的正式版本主線。
-- 使用者要求開發時，直接在最新的 `develop` 分支修改、測試與提交，不另建 feature、fix、dev、release 或其他臨時分支。
-- 開發完成後，說明修改的檔案、原因、實際測試結果、風險與限制。需要 Windows／IngeTrazo／D5 實機驗收時，提供測試包與操作步驟；不得把自動測試通過當成實機驗收完成。
-- 每次執行 Git／GitHub 變更前，先說明具體動作並取得使用者確認，包括建立或切換分支、提交、推送、建立或修改 PR、合併及刪除分支。一次確認只涵蓋當次明確列出的動作，不視為後續操作的永久授權。
-- 唯讀檢查及使用者已要求的本地檔案修改可先進行；Git／GitHub 變更仍依前述確認規則執行。
-- 日常開發直接更新 `develop`，不以建立額外分支或 PR 作為必要步驟。
-- 每次正式發布後，必須盤點 `main`、`develop` 以外的既有分支；需要保留的修改先確認內容並合併，確認沒有遺漏後刪除不再需要的分支。合併及刪除前仍須取得使用者對具體操作的確認，不得直接丟棄未合併修改。
-- 實機驗收完成且使用者明確批准正式發布後，才處理合併到 `main`、正式版本標籤與 GitHub Release。更新 `develop` 不等於正式發布。
-- 保留既有正式版本及回復途徑，不覆寫舊正式版本。
-- 不提交密碼、存取權杖或私人憑證。
+## 3. 資源及範圍
+- 新任務依序讀本檔 → EXTENSIONS_INDEX → 目標文件 → 必要程式與測試；需要共用來源／歷史再讀 FULL_EXTENSIONS_ORGANIZATION、SOURCE_FILE_MAP.csv、發行文件。
+- 不重掃整庫、不重讀無關套件、歷史、重複報告或作無關重構。若分支或文件／程式不一致，指出證據及差異、確認正確基準後才實作；不得用舊原始碼覆蓋新版。
+- 不為省資源跳過安全、相容、必要分析或回歸。每次變更要記錄實際影響，完成／暫停寫回 [任務索引](docs/TASK_INDEX.md)，便於下一雲端任務接續；原始碼、Git 及可核實文件優先於歷史對話。
 
-### 臨時分支可見性與正式發布清理（2026-11-17）
-- GitHub 不提供同一儲存庫內「僅擁有者可見」的分支。不得宣稱遠端臨時分支是私人分支；改名、保護分支或發布草稿不會提供這種可見性隔離。
-- GitHub 遠端常設分支只保留 `main`、`develop`；臨時 `dev/`、`feature/`、`fix/`、`release/` 等分支僅可存在本地。不得推送此類分支或使用 `push --all`、`push --mirror` 將其帶到遠端。
-- 本地不推送只代表不經遠端分支公開，不能保證本地工作區僅使用者可存取；仍受該電腦／工作區權限管理。尚未核准公開的內容也不得透過 `develop`、`main`、PR、標籤或 Release 繞過限制發布。
-- 正式發布時檢查已存在的遠端臨時分支，先核對內容是否已合併或另有可回復保存；有未保存修改時不得直接刪除。保留 `main`、`develop` 與正式版本標籤，依當次明確核准的範圍清理。
-- 已推送的臨時分支不會因寫入本規則而自動隱藏或刪除；刪除遠端分支也無法收回他人已下載的副本或保證移除 PR 等引用的提交。
+## 4. Git / 分支
+- 保留 `main`（已批准正式版本基準）、`develop`（日常開發與整合）；現存歷史備份不代表全部套件已實機驗收。任務從最新 develop 或以它為基礎的隔離任務分支開始；一般作業直接 develop。不要自行刪除、改名、重建分支、改寫歷史，或未驗收合併 main。
+- GitHub 遠端常設分支只保留 main、develop。隔離臨時分支預設僅本地；若使用者明確批准公開的遠端任務分支才可建立／推送。GitHub 分支不具僅擁有者可見的隔離；公開內容不得透過其他分支、PR、標籤或 Release 繞過核准。禁 push --all／--mirror。
+- 每次 Git/GitHub 寫入前先說明並取得當次具體確認（建立／切換、提交、推送、PR、合併、刪除、標籤／Release）；一次確認僅涵蓋清楚列出的操作。AI 負責經批准的 GitHub 操作，無須使用者自行操作。
+- 雲端分支操作受限時保留成果、分支／基準與下一步，不強制切換或破壞未提交修改。正式發行後盤點其他分支，需保存的內容先核對；任何合併／清理仍須逐次批准，不可丟棄未合併改動或舊正式版本。刪除分支無法收回已下載副本或 PR 引用。
 
-## Required Project Documentation
+## 5. 測試、版本、發行
+- 依 [開發流程](docs/DEVELOPMENT_WORKFLOW.md)、目標 TESTS 及 [測試模板](docs/TEST_TEMPLATE.md) 做必要靜態、自動、Windows/IngeTrazo 實機、使用者驗收；明列通過、失敗、略過、未執行，不把自動化當實機。BUG 未驗證不得聲稱修好。
+- 延續既有獨立版本／檔名規則；測試版明確標示；BUG 修正版安裝包 `BUG_FIX` 前綴；正式版須實際使用者驗收、應用程式測試及明確發行授權，之後才合併 main／標籤／Release。
+- 安裝包需有名稱、版本、類型、修改內容、已完成及待測項目、已知問題、安裝／操作與回復、累計 CHANGELOG（從可查證初始版本，缺失標記不編造）。詳 [發行流程](docs/RELEASE_WORKFLOW.md) 及 [檢查表](docs/RELEASE_CHECKLIST.md)。
+- 本次改動的 SPEC、CHANGELOG、KNOWN_ISSUES、TESTS（適用者）及 TASK_INDEX 同步更新；文件工作不得擅自升版或打包。未驗收不標記正式穩定。
 
-Before modifying any extension, read:
-
-1. docs/DEVELOPMENT_WORKFLOW.md
-2. docs/EXTENSIONS_INDEX.md
-3. docs/FULL_EXTENSIONS_ORGANIZATION.md
-4. docs/SOURCE_FILE_MAP.csv
-5. The target extension's SPEC.md and KNOWN_ISSUES.md
-
-The plugins/ directory contains the original source code.
-
-Do not move or split existing Python modules without compatibility testing.
-
-For IntegratedTools, read the corresponding features/ subdirectory before editing the main Python module.
-
-Always update the relevant CHANGELOG.md after code changes.
-
-Never mark an extension as officially released without user approval and application-level verification.
+詳細規範及歷史留於各套件文件，不堆入本檔。
